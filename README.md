@@ -1,4 +1,4 @@
-# コーヒー抽出記録アプリ（v1.1.1）
+# コーヒー抽出記録アプリ（v1.1.2）
 
 仕様書「Apps Spec.md」v0.2 に基づく、iPhone の Chrome で使う自分専用の PWA です。
 ビルド不要・外部ライブラリなし（HTML / CSS / JavaScript のみ）。
@@ -46,7 +46,7 @@ Chrome で http://localhost:8000 を開く（`index.html` を直接ダブルク�
 ## 書き出しJSONの形式（schemaVersion 2）
 ```
 {
-  "format": "coffee-brew-log", "schemaVersion": 2, "appVersion": "1.1.1",
+  "format": "coffee-brew-log", "schemaVersion": 2, "appVersion": "1.1.2",
   "exportedAt": "2026-12-13T08:30:00+09:00",
   "counts": { "beans": n, "recipes": n, "brews": n },
   "beans":   [{ id, name, origin, processor, altitudeM, process, variety, roastLevel, roastDate, shop, colorHex, createdAt, updatedAt }],
@@ -63,4 +63,4 @@ Chrome で http://localhost:8000 を開く（`index.html` を直接ダブルク�
 - 互換性: schemaVersion 1（v1.0.x）のファイルも読み込める（新項目は空で補う）。端末内のデータは移行処理なしでそのまま使える。
 
 ## 更新を配布するとき
-`sw.js` の `CACHE` の版数（例 `coffee-log-v1.1.1`）と `app.js` の `APP_VERSION` を上げてください。
+`sw.js` の `CACHE` の版数（例 `coffee-log-v1.1.2`）と `app.js` の `APP_VERSION` を上げてください。

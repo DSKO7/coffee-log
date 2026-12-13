@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.1.2';
 const EXPORT_FORMAT = 'coffee-brew-log';
 const SCHEMA_VERSION = 2; // v1.1.0: 豆に processor / altitudeM / process / variety / colorHex を追加。器具は自由入力
 const DEVICES = ['V60', 'V60 Neo Switch', 'AeroPress'];
@@ -1172,13 +1172,14 @@ async function viewData() {
     <h2>このアプリについて</h2>
     <div class="card small">
       <dl class="kv">
-        <dt>バージョン</dt><dd>${APP_VERSION}</dd>
+        <dt>バージョン</dt><dd>${APP_VERSION} <button type="button" class="btn" id="updateBtn" data-testid="update-button" style="padding:4px 12px;font-size:14px;margin-left:6px">最新版を確認</button></dd>
         <dt>起動方法</dt><dd>${standalone ? 'ホーム画面から起動中' : '<strong>ブラウザのタブで表示中</strong><br>ホーム画面版とはデータが別です。共有メニューの「ホーム画面に追加」から追加し、アイコンから開いてください。'}</dd>
         <dt>保存の保護</dt><dd>${persisted === true ? '有効' : persisted === false ? '未許可（ホーム画面版なら通常は問題ありません）' : '不明'}</dd>
       </dl>
     </div>
   `;
 
+  $('#updateBtn').addEventListener('click', checkForUpdate);
   $('#exportBtn').addEventListener('click', async () => {
     const data = await buildExport();
     const text = JSON.stringify(data, null, 2);
@@ -1232,6 +1233,37 @@ async function viewData() {
   });
 }
 
+/* ---------------- 更新（Service Worker） ---------------- */
+let swReg = null;
+function setupServiceWorker() {
+  if (!('serviceWorker' in navigator) || !(location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) return;
+  const hadController = !!navigator.serviceWorker.controller;
+  // 新しい版の Service Worker に切り替わったら、入力中でなければ画面を読み直して新しい版にする
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded) return;
+    if (dirty) { toast('新しい版があります。保存後にアプリを開き直すと切り替わります', 4000); return; }
+    reloaded = true;
+    location.reload();
+  });
+  // updateViaCache: 'none' … sw.js を HTTP キャッシュを通さずに確認する
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    swReg = reg;
+    reg.update().catch(() => {});
+  }).catch(e => console.warn('SW登録失敗', e));
+  // ホーム画面アプリは閉じても裏で残っていることが多いので、前面に戻ったときにも更新を確認する
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && swReg) swReg.update().catch(() => {});
+  });
+}
+/** 手動で最新版を確認（データ画面のボタン） */
+async function checkForUpdate() {
+  if (!swReg) { location.reload(); return; }
+  try { await swReg.update(); } catch (_) {}
+  if (swReg.installing || swReg.waiting) { toast('新しい版を読み込んでいます…'); return; } // controllerchange で読み直す
+  location.reload();
+}
+
 /* ---------------- 起動 ---------------- */
 async function start() {
   try {
@@ -1244,8 +1276,6 @@ async function start() {
   if (!location.hash) history.replaceState(null, '', '#/brews');
   lastHash = location.hash;
   router();
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-    navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW登録失敗', e));
-  }
+  setupServiceWorker();
 }
 document.addEventListener('DOMContentLoaded', start);
