@@ -5,12 +5,37 @@
  */
 'use strict';
 
-const APP_VERSION = '1.0.1';
+const APP_VERSION = '1.1.1';
 const EXPORT_FORMAT = 'coffee-brew-log';
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2; // v1.1.0: 豆に processor / altitudeM / process / variety / colorHex を追加。器具は自由入力
 const DEVICES = ['V60', 'V60 Neo Switch', 'AeroPress'];
 const DEVICE_LABEL = { 'V60': 'V60', 'V60 Neo Switch': 'V60 Neo スイッチ', 'AeroPress': 'エアロプレス' };
 const ROAST_LEVELS = ['浅煎り', '中浅煎り', '中煎り', '中深煎り', '深煎り'];
+const PROCESS_DEFAULTS = ['ウォッシュト', 'ナチュラル', 'ハニー', 'アナエロビック'];
+/** 器具の表示名（既定の3器具は日本語名、それ以外は入力したまま） */
+function deviceLabel(d) { return DEVICE_LABEL[d] || d || ''; }
+/** 入力された器具名を保存用の値に（既定の3器具の表示名・英語名は既定の値にそろえる） */
+function normalizeDevice(text) {
+  const t = String(text ?? '').trim().replace(/\s+/g, ' ');
+  if (!t) return '';
+  const low = t.toLowerCase();
+  for (const d of DEVICES) if (d.toLowerCase() === low || DEVICE_LABEL[d].toLowerCase() === low) return d;
+  return t;
+}
+/** 既定の器具 + 使ったことのある器具（既定3種が先、残りは名前順） */
+function deviceList(...lists) {
+  const extra = new Set();
+  for (const list of lists) for (const x of list) { const d = x && (x.device ?? (x.recipe && x.recipe.device)); if (d && !DEVICES.includes(d)) extra.add(d); }
+  return [...DEVICES, ...[...extra].sort((a, b) => a.localeCompare(b, 'ja'))];
+}
+/** 色コードを #RRGGBB に正規化。正しくなければ '' */
+function normalizeHex(v) {
+  let t = String(v ?? '').trim();
+  if (!t) return '';
+  if (!t.startsWith('#')) t = '#' + t;
+  if (/^#[0-9a-f]{3}$/i.test(t)) t = '#' + t.slice(1).split('').map(c => c + c).join('');
+  return /^#[0-9a-f]{6}$/i.test(t) ? t.toUpperCase() : '';
+}
 
 /* ---------------- IndexedDB ---------------- */
 const DB_NAME = 'coffee-brew-log';
@@ -95,12 +120,19 @@ function fmtDate(ymd) { return ymd ? ymd.replace(/-/g, '/') : ''; }
 function parseDuration(s) {
   s = String(s ?? '').trim();
   if (!s) return null;
-  s = s.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/：/g, ':');
+  s = s.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[：．。]/g, ':').replace(/\./g, ':');
   let m = s.match(/^(\d+):([0-5]?\d)$/);
   if (m) return Number(m[1]) * 60 + Number(m[2]);
   m = s.match(/^(?:(\d+)\s*分)?\s*(?:(\d+)\s*秒)?$/);
   if (m && (m[1] || m[2])) return Number(m[1] || 0) * 60 + Number(m[2] || 0);
-  if (/^\d+$/.test(s)) return Number(s);
+  // 数字だけ: 3桁以上は「分＋秒2桁」(330 → 3:30)、2桁以下は秒 (45 → 0:45)
+  m = s.match(/^(\d+)$/);
+  if (m) {
+    if (s.length <= 2) return Number(s);
+    const sec = Number(s.slice(-2));
+    if (sec >= 60) return NaN;
+    return Number(s.slice(0, -2)) * 60 + sec;
+  }
   return NaN;
 }
 function fmtDuration(sec) {
@@ -142,6 +174,37 @@ function toast(msg, ms = 2200) {
   el.hidden = false;
   clearTimeout(toast._t);
   toast._t = setTimeout(() => { el.hidden = true; }, ms);
+}
+/** 自由入力＋候補から選べる入力欄 */
+function comboHTML({ id, name, value, options, testid, placeholder = '', required = false, display = x => x }) {
+  return `<div class="combo">
+    <input id="${id}" name="${name}" data-testid="${testid}" type="text" value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off" ${required ? 'required' : ''}>
+    <select class="combo-pick" data-for="${id}" data-testid="${testid}-pick" aria-label="候補から選ぶ" ${options.length ? '' : 'disabled'}>
+      <option value="">候補</option>
+      ${options.map(o => `<option value="${esc(display(o))}">${esc(display(o))}</option>`).join('')}
+    </select>
+  </div>`;
+}
+function bindCombos(root) {
+  $$('.combo-pick', root).forEach(sel => sel.addEventListener('change', () => {
+    if (!sel.value) return;
+    const input = document.getElementById(sel.dataset.for);
+    input.value = sel.value;
+    sel.value = '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }));
+}
+/** 過去に入力した値（新しい順・重複なし） */
+function historyValues(items, key, defaults = []) {
+  const sorted = items.slice().sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  const out = [];
+  for (const v of [...sorted.map(x => (x[key] || '').trim()), ...defaults]) if (v && !out.includes(v)) out.push(v);
+  return out;
+}
+function colorChip(hex, testid = 'bean-color-chip') {
+  const h = normalizeHex(hex);
+  return h ? `<span class="color-dot" data-testid="${testid}" style="background:${h}" title="${h}"></span>` : '';
 }
 function byNameJa(a, b) { return (a.name || '').localeCompare(b.name || '', 'ja'); }
 
@@ -221,15 +284,18 @@ function go(hash, { replace = false } = {}) {
 
 /* ---------------- 抽出記録 ---------------- */
 let brewFilter = 'all';
+const openMonths = new Set(), closedMonths = new Set(); // 月ごとの開閉状態（アプリ起動中は保持）
 
 async function viewBrewList() {
   setHeader('抽出記録'); setTab('brews');
   const [brews, beans, recipes] = await Promise.all([db.all('brews'), db.all('beans'), db.all('recipes')]);
   const beanMap = new Map(beans.map(b => [b.id, b]));
   brews.sort((a, b) => new Date(b.brewedAt) - new Date(a.brewedAt) || (b.createdAt || "").localeCompare(a.createdAt || ""));
+  const devs = deviceList(brews);
+  if (brewFilter !== 'all' && !devs.includes(brewFilter)) brewFilter = 'all';
   const filtered = brewFilter === 'all' ? brews : brews.filter(b => (b.recipe && b.recipe.device) === brewFilter);
 
-  const chips = ['all', ...DEVICES].map(d => `<button class="chip ${brewFilter === d ? 'on' : ''}" data-testid="filter-chip" data-f="${esc(d)}">${d === 'all' ? 'すべて' : esc(DEVICE_LABEL[d])}</button>`).join('');
+  const chips = ['all', ...devs].map(d => `<button class="chip ${brewFilter === d ? 'on' : ''}" data-testid="filter-chip" data-f="${esc(d)}">${d === 'all' ? 'すべて' : esc(deviceLabel(d))}</button>`).join('');
   let body;
   if (!brews.length) {
     const needs = [];
@@ -239,22 +305,42 @@ async function viewBrewList() {
   } else if (!filtered.length) {
     body = `<div class="empty">この器具の記録はありません。</div>`;
   } else {
-    body = '<ul class="list">' + filtered.map(b => {
+    // 月ごとにまとめる（新しい月が上。最新の月だけ最初から開く）
+    const groups = [];
+    for (const b of filtered) {
+      const d = new Date(b.brewedAt);
+      const key = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+      let g = groups[groups.length - 1];
+      if (!g || g.key !== key) { g = { key, label: `${d.getFullYear()}年${d.getMonth() + 1}月`, items: [] }; groups.push(g); }
+      g.items.push(b);
+    }
+    const itemHTML = b => {
       const bean = beanMap.get(b.beanId);
       const beanName = bean ? bean.name : (b.beanName || '(削除された豆)');
-      const dev = b.recipe ? DEVICE_LABEL[b.recipe.device] || b.recipe.device : '';
+      const dev = b.recipe ? deviceLabel(b.recipe.device) : '';
       return `<li data-testid="list-item"><a href="#/brews/${esc(b.id)}"><div class="item">
         <div class="row1"><span>${esc(fmtDateTime(b.brewedAt))}</span>${dev ? `<span class="badge">${esc(dev)}</span>` : ''}</div>
-        <div class="main">${esc(beanName)}</div>
+        <div class="main">${bean ? colorChip(bean.colorHex) : ''}${esc(beanName)}</div>
         <div class="sub">${esc(b.recipeName || '')}${b.recipeModified ? '（変更あり）' : ''}${b.brewTimeSec != null ? ` ・ ${esc(fmtDuration(b.brewTimeSec))}` : ''}${b.yieldAmount != null ? ` ・ ${esc(b.yieldAmount)}${esc(b.yieldUnit || 'ml')}` : ''}</div>
         ${b.tasteComment ? `<div class="comment">${esc(b.tasteComment)}</div>` : ''}
       </div></a></li>`;
-    }).join('') + '</ul>';
+    };
+    body = groups.map((g, i) => {
+      const open = openMonths.has(g.key) || (i === 0 && !closedMonths.has(g.key));
+      return `<details class="month" data-testid="month-group" data-month="${g.key}" ${open ? 'open' : ''}>
+        <summary data-testid="month-header"><span>${esc(g.label)}</span><span class="muted small">${g.items.length}件</span></summary>
+        <ul class="list">${g.items.map(itemHTML).join('')}</ul>
+      </details>`;
+    }).join('');
   }
   view().innerHTML = `${brews.length ? `<div class="chips">${chips}</div>` : ''}${body}
     ${brews.length ? `<p class="muted small" style="text-align:center">${filtered.length}件</p>` : ''}
     <a class="fab" data-testid="add-button" href="#/brews/new" aria-label="新しい記録">＋</a>`;
   $$('.chip', view()).forEach(c => c.addEventListener('click', () => { brewFilter = c.dataset.f; viewBrewList(); }));
+  $$('details.month', view()).forEach(d => d.addEventListener('toggle', () => {
+    if (d.open) { openMonths.add(d.dataset.month); closedMonths.delete(d.dataset.month); }
+    else { closedMonths.add(d.dataset.month); openMonths.delete(d.dataset.month); }
+  }));
 }
 
 async function viewBrewDetail(id) {
@@ -269,7 +355,7 @@ async function viewBrewDetail(id) {
     <div class="card">
       <dl class="kv">
         <dt>日時</dt><dd>${esc(fmtDateTime(b.brewedAt))}</dd>
-        <dt>豆</dt><dd>${esc(bean ? bean.name : (b.beanName || '(削除された豆)'))}${bean ? `<div class="small muted">${esc([bean.origin, bean.roastLevel, bean.roastDate ? '焙煎 ' + fmtDate(bean.roastDate) : '', days != null && days >= 0 ? `焙煎から${days}日` : ''].filter(Boolean).join(' / '))}</div>` : ''}</dd>
+        <dt>豆</dt><dd>${bean ? colorChip(bean.colorHex) : ''}${esc(bean ? bean.name : (b.beanName || '(削除された豆)'))}${bean ? `<div class="small muted">${esc([bean.origin, bean.process, bean.roastLevel, bean.roastDate ? '焙煎 ' + fmtDate(bean.roastDate) : '', days != null && days >= 0 ? `焙煎から${days}日` : ''].filter(Boolean).join(' / '))}</div>` : ''}</dd>
         <dt>抽出時間</dt><dd>${b.brewTimeSec != null ? esc(fmtDuration(b.brewTimeSec)) : '<span class="muted">—</span>'}</dd>
         <dt>抽出量</dt><dd>${b.yieldAmount != null ? esc(b.yieldAmount + ' ' + (b.yieldUnit || 'ml')) : '<span class="muted">—</span>'}</dd>
       </dl>
@@ -278,7 +364,7 @@ async function viewBrewDetail(id) {
     <div class="card pre">${b.tasteComment ? esc(b.tasteComment) : '<span class="muted">（なし）</span>'}</div>
     <h2>使ったレシピ</h2>
     <div class="card">
-      <div class="main"><strong>${esc(b.recipeName || '')}</strong> ${r.device ? `<span class="badge">${esc(DEVICE_LABEL[r.device] || r.device)}</span>` : ''}</div>
+      <div class="main"><strong>${esc(b.recipeName || '')}</strong> ${r.device ? `<span class="badge">${esc(deviceLabel(r.device))}</span>` : ''}</div>
       ${b.recipeModified ? '<div class="small muted">この記録ではレシピの一部を変更して抽出</div>' : ''}
       <div class="sub muted small" style="margin-top:4px">${esc(recipeSummary(r))}</div>
       ${r.steps && r.steps.length ? `<ol class="steps">${r.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}
@@ -297,14 +383,12 @@ async function viewBrewDetail(id) {
   });
 }
 
-function recipeFieldsHTML(r, prefix = '') {
+function recipeFieldsHTML(r, prefix = '', devices = DEVICES) {
   const p = prefix;
   return `
     <div class="field"><label for="${p}device">器具<span class="req">必須</span></label>
-      <select id="${p}device" data-testid="recipe-equipment" name="device" required>
-        <option value="">選択してください</option>
-        ${DEVICES.map(d => `<option value="${esc(d)}" ${r.device === d ? 'selected' : ''}>${esc(DEVICE_LABEL[d])}</option>`).join('')}
-      </select></div>
+      ${comboHTML({ id: `${p}device`, name: 'device', value: deviceLabel(r.device), options: devices, display: deviceLabel, testid: 'recipe-equipment', placeholder: '例: V60 / オリガミ', required: true })}
+      <div class="hint">「候補」から選ぶか、新しい器具名を入力できます。</div></div>
     <div class="inline">
       <div class="field"><label for="${p}doseG">豆の量 (g)</label><input id="${p}doseG" data-testid="recipe-coffee-g" name="doseG" type="number" inputmode="decimal" step="0.1" min="0" value="${esc(r.doseG ?? '')}"></div>
       <div class="field"><label for="${p}waterMl">湯量 (ml)</label><input id="${p}waterMl" data-testid="recipe-water-ml" name="waterMl" type="number" inputmode="decimal" step="1" min="0" value="${esc(r.waterMl ?? '')}"></div>
@@ -321,12 +405,13 @@ function recipeFieldsHTML(r, prefix = '') {
 /** フォームからレシピ内容を読む。errors にエラーを積む */
 function readRecipeFields(form, errors) {
   const get = n => form.elements[n].value;
-  const out = { device: get('device'), grindSize: get('grindSize').trim(), steps: stepsFromText(get('steps')) };
+  const out = { device: normalizeDevice(get('device')), grindSize: get('grindSize').trim(), steps: stepsFromText(get('steps')) };
   for (const [k, label, max] of [['doseG', '豆の量', 1000], ['waterMl', '湯量', 5000], ['waterTempC', '湯温', 100]]) {
     const v = numOrNull(get(k));
     if (v !== null && (isNaN(v) || v <= 0 || v > max)) { errors.push([k, `${label}は0より大きく${max}以下の数値で入力してください（未入力も可）`]); out[k] = null; } else out[k] = v;
   }
-  if (!DEVICES.includes(out.device)) errors.push(['device', '器具を選択してください']);
+  if (!out.device) errors.push(['device', '器具を入力するか、候補から選んでください']);
+  else if (out.device.length > 40) errors.push(['device', '器具名は40文字以内にしてください']);
   return out;
 }
 function showErrors(form, errors) {
@@ -364,7 +449,8 @@ async function viewBrewForm(id, fromId, useDraft = false) {
   const preBeanId = await db.getMeta('preselectBeanId');
   const [beans, recipes] = await Promise.all([db.all('beans'), db.all('recipes')]);
   beans.sort((a, b) => (b.roastDate || '').localeCompare(a.roastDate || '') || byNameJa(a, b));
-  recipes.sort((a, b) => DEVICES.indexOf(a.device) - DEVICES.indexOf(b.device) || byNameJa(a, b));
+  const devs = deviceList(recipes);
+  recipes.sort((a, b) => devs.indexOf(a.device) - devs.indexOf(b.device) || byNameJa(a, b));
   let brew = null;
   if (id) {
     brew = await db.get('brews', id);
@@ -414,10 +500,10 @@ async function viewBrewForm(id, fromId, useDraft = false) {
   else if (brew.recipeId && recipeById.get(brew.recipeId)) initialContent = recipeContent(recipeById.get(brew.recipeId));
   else initialContent = recipeContent({});
 
-  const recipeOptions = DEVICES.map(dev => {
+  const recipeOptions = devs.map(dev => {
     const rs = recipes.filter(r => r.device === dev);
     if (!rs.length) return '';
-    return `<optgroup label="${esc(DEVICE_LABEL[dev])}">${rs.map(r => `<option value="${esc(r.id)}" ${r.id === brew.recipeId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</optgroup>`;
+    return `<optgroup label="${esc(deviceLabel(dev))}">${rs.map(r => `<option value="${esc(r.id)}" ${r.id === brew.recipeId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</optgroup>`;
   }).join('');
   const orphanRecipe = brew.recipeId && !recipeById.has(brew.recipeId);
 
@@ -441,7 +527,7 @@ async function viewBrewForm(id, fromId, useDraft = false) {
 
     <div id="recipeBox" class="recipe-box">
       <div class="label" style="margin-bottom:8px">今回のレシピ内容 <span class="muted small" style="font-weight:400">（今回だけ変えたい所はここで修正）</span></div>
-      <div id="recipeFields">${recipeFieldsHTML(initialContent, 'r_')}</div>
+      <div id="recipeFields">${recipeFieldsHTML(initialContent, 'r_', devs)}</div>
       <div id="modifiedBox" hidden>
         <div class="notice">登録済みレシピから変更しています。</div>
         <label class="checkline"><input type="checkbox" data-testid="save-as-new-checkbox" id="saveAsNew" name="saveAsNew"> 別レシピとして保存する</label>
@@ -454,8 +540,8 @@ async function viewBrewForm(id, fromId, useDraft = false) {
 
     <div class="inline">
       <div class="field"><label for="brewTime">抽出時間</label>
-        <input id="brewTime" data-testid="brew-time" name="brewTime" type="text" inputmode="numeric" placeholder="例 2:30" value="${esc(fmtDuration(brew.brewTimeSec))}">
-        <div class="hint">分:秒</div></div>
+        <input id="brewTime" data-testid="brew-time" name="brewTime" type="text" inputmode="decimal" placeholder="例 330 → 3:30" value="${esc(fmtDuration(brew.brewTimeSec))}">
+        <div class="hint" id="brewTimePreview" data-testid="brew-time-preview">数字だけでOK（330 → 3分30秒）</div></div>
       <div class="field"><label for="yieldAmount">抽出量</label>
         <div class="inline"><input id="yieldAmount" data-testid="brew-yield" name="yieldAmount" type="number" inputmode="decimal" min="0" step="1" value="${esc(brew.yieldAmount ?? '')}">
         <select name="yieldUnit" data-testid="brew-yield-unit" class="narrow" aria-label="抽出量の単位"><option value="ml" ${brew.yieldUnit !== 'g' ? 'selected' : ''}>ml</option><option value="g" ${brew.yieldUnit === 'g' ? 'selected' : ''}>g</option></select></div></div>
@@ -468,6 +554,7 @@ async function viewBrewForm(id, fromId, useDraft = false) {
 
   const form = $('#brewForm');
   trackDirty(form);
+  bindCombos(form);
   const box = $('#recipeBox'), modBox = $('#modifiedBox'), saveAsNew = $('#saveAsNew'), nameField = $('#newNameField');
 
   function baseRecipe() { return recipeById.get(form.elements.recipeId.value) || null; }
@@ -489,7 +576,8 @@ async function viewBrewForm(id, fromId, useDraft = false) {
     nameField.hidden = !saveAsNew.checked;
   }
   function fillRecipe(r) {
-    $('#recipeFields').innerHTML = recipeFieldsHTML(recipeContent(r || {}), 'r_');
+    $('#recipeFields').innerHTML = recipeFieldsHTML(recipeContent(r || {}), 'r_', devs);
+    bindCombos($('#recipeFields'));
     form.elements.newRecipeName.value = '';
     saveAsNew.checked = false;
     refreshModified();
@@ -499,6 +587,17 @@ async function viewBrewForm(id, fromId, useDraft = false) {
   $('#recipeFields').addEventListener('change', refreshModified);
   saveAsNew.addEventListener('change', refreshModified);
   $('#resetRecipe').addEventListener('click', () => fillRecipe(baseRecipe()));
+
+  // 抽出時間: 入力の解釈をその場で表示
+  const btInput = form.elements.brewTime, btPrev = $('#brewTimePreview');
+  const updateBtPreview = () => {
+    const v = parseDuration(btInput.value);
+    if (v === null) { btPrev.textContent = '数字だけでOK（330 → 3分30秒）'; btPrev.classList.remove('error-text'); }
+    else if (isNaN(v) || v <= 0) { btPrev.textContent = '読み取れません（例: 330 / 3:30）'; btPrev.classList.add('error-text'); }
+    else { btPrev.textContent = `→ ${Math.floor(v / 60)}分${pad(v % 60)}秒`; btPrev.classList.remove('error-text'); }
+  };
+  btInput.addEventListener('input', updateBtPreview);
+  btInput.addEventListener('blur', () => { const v = parseDuration(btInput.value); if (v && !isNaN(v)) { btInput.value = fmtDuration(v); updateBtPreview(); } });
 
   // 入力途中で豆・レシピ登録へ移る: 入力内容を一時保存
   $$('a[data-draft-link]', form).forEach(a => a.addEventListener('click', e => {
@@ -546,7 +645,7 @@ async function viewBrewForm(id, fromId, useDraft = false) {
     if (!recipeId) errors.push(['recipeId', 'レシピを選択してください']);
     const content = readRecipeFields(form, errors);
     const bt = parseDuration(form.elements.brewTime.value);
-    if (bt !== null && (isNaN(bt) || bt <= 0 || bt > 24 * 3600)) errors.push(['brewTime', '抽出時間は「2:30」のように 分:秒 で入力してください']);
+    if (bt !== null && (isNaN(bt) || bt <= 0 || bt > 24 * 3600)) errors.push(['brewTime', '抽出時間は「330」や「3:30」のように入力してください']);
     const ya = numOrNull(form.elements.yieldAmount.value);
     if (ya !== null && (isNaN(ya) || ya <= 0 || ya > 5000)) errors.push(['yieldAmount', '抽出量は0より大きく5000以下の数値で入力してください（未入力も可）']);
     const wantNew = saveAsNew.checked && !modBox.hidden;
@@ -598,59 +697,104 @@ async function viewBeanList() {
   const today = nowISO();
   view().innerHTML = (beans.length ? '<ul class="list">' + beans.map(b => {
     const d = daysBetween(b.roastDate, today);
-    return `<li data-testid="list-item"><a href="#/beans/${esc(b.id)}/edit"><div class="item">
-      <div class="row1"><span>${esc([b.origin, b.roastLevel].filter(Boolean).join(' / '))}</span><span>${count.get(b.id) || 0}回</span></div>
-      <div class="main">${esc(b.name)}</div>
-      <div class="sub">${b.roastDate ? `焙煎 ${esc(fmtDate(b.roastDate))}${d != null && d >= 0 ? `（${d}日経過）` : ''}` : ''}${b.shop ? ` ・ ${esc(b.shop)}` : ''}</div>
+    const hex = normalizeHex(b.colorHex);
+    return `<li data-testid="list-item"><a href="#/beans/${esc(b.id)}/edit"><div class="item bean-item">
+      <span class="color-label ${hex ? '' : 'none'}" data-testid="bean-color-label" ${hex ? `style="background:${hex}" data-color="${hex}"` : ''}></span>
+      <div class="bean-body">
+        <div class="row1"><span>${esc([b.origin, b.process, b.roastLevel].filter(Boolean).join(' / '))}</span><span>${count.get(b.id) || 0}回</span></div>
+        <div class="main">${esc(b.name)}</div>
+        <div class="sub">${esc([b.roastDate ? `焙煎 ${fmtDate(b.roastDate)}${d != null && d >= 0 ? `（${d}日経過）` : ''}` : '', b.shop].filter(Boolean).join(' ・ '))}</div>
+      </div>
     </div></a></li>`;
   }).join('') + '</ul>' : '<div class="empty">まだ豆が登録されていません。<br>右下の「＋」から登録しましょう。</div>')
     + '<a class="fab" data-testid="add-button" href="#/beans/new" aria-label="豆を登録">＋</a>';
 }
 
+const BEAN_TEXT_FIELDS = ['origin', 'processor', 'altitudeM', 'process', 'variety', 'roastLevel', 'roastDate', 'shop'];
+
 async function viewBeanForm(id, ret) {
   setTab('beans');
-  let bean = { name: '', origin: '', roastLevel: '', roastDate: '', shop: '' };
+  let bean = { name: '', origin: '', processor: '', altitudeM: '', process: '', variety: '', roastLevel: '', roastDate: '', shop: '', colorHex: '' };
   let usedCount = 0;
+  const allBeans = await db.all('beans');
   if (id) {
     const b = await db.get('beans', id);
     if (!b) { setHeader('豆', '#/beans'); view().innerHTML = '<div class="empty">豆が見つかりません。</div>'; return; }
-    bean = b;
+    bean = { ...bean, ...b };
     usedCount = (await db.all('brews')).filter(x => x.beanId === id).length;
     setHeader('豆を編集', '#/beans');
   } else setHeader('豆を登録', ret === 'brew' ? brewReturnHash() : '#/beans');
+  const hist = (key, defaults) => historyValues(allBeans, key, defaults);
+  const hex = normalizeHex(bean.colorHex);
 
   view().innerHTML = `<form id="beanForm" novalidate>
     <div class="field"><label for="name">銘柄<span class="req">必須</span></label><input id="name" data-testid="bean-name" name="name" type="text" value="${esc(bean.name)}" required placeholder="例: エチオピア イルガチェフェ"></div>
-    <div class="field"><label for="origin">産地</label><input id="origin" data-testid="bean-origin" name="origin" type="text" value="${esc(bean.origin)}" placeholder="例: エチオピア"></div>
+    <div class="field"><label for="origin">産地</label>${comboHTML({ id: 'origin', name: 'origin', value: bean.origin, options: hist('origin'), testid: 'bean-origin', placeholder: '例: エチオピア' })}</div>
+    <div class="field"><label for="processor">精製所</label><input id="processor" data-testid="bean-processor" name="processor" type="text" value="${esc(bean.processor)}" placeholder="例: コンガ ウォッシングステーション"></div>
+    <div class="field"><label for="altitudeM">標高 (m)</label><input id="altitudeM" data-testid="bean-altitude" name="altitudeM" type="text" inputmode="numeric" value="${esc(bean.altitudeM)}" placeholder="例: 1950 / 1800-2100"></div>
+    <div class="field"><label for="process">精製方法</label>${comboHTML({ id: 'process', name: 'process', value: bean.process, options: hist('process', PROCESS_DEFAULTS), testid: 'bean-process', placeholder: '例: ウォッシュト' })}</div>
+    <div class="field"><label for="variety">品種</label>${comboHTML({ id: 'variety', name: 'variety', value: bean.variety, options: hist('variety'), testid: 'bean-variety', placeholder: '例: ゲイシャ / 74110' })}</div>
     <div class="field"><label for="roastLevel">焙煎度</label>
       <select id="roastLevel" data-testid="bean-roast-level" name="roastLevel"><option value="">—</option>
       ${ROAST_LEVELS.map(l => `<option ${bean.roastLevel === l ? 'selected' : ''}>${esc(l)}</option>`).join('')}
       ${bean.roastLevel && !ROAST_LEVELS.includes(bean.roastLevel) ? `<option selected>${esc(bean.roastLevel)}</option>` : ''}
       </select></div>
     <div class="field"><label for="roastDate">焙煎日</label><input id="roastDate" data-testid="bean-roast-date" name="roastDate" type="date" value="${esc(bean.roastDate)}"></div>
-    <div class="field"><label for="shop">購入店</label><input id="shop" data-testid="bean-shop" name="shop" type="text" value="${esc(bean.shop)}"></div>
+    <div class="field"><label for="shop">購入店</label>${comboHTML({ id: 'shop', name: 'shop', value: bean.shop, options: hist('shop'), testid: 'bean-shop', placeholder: '一度入力すると次から「候補」に出ます' })}</div>
+
+    <div class="field"><label for="colorHex">パッケージの色</label>
+      <div class="color-row">
+        <input type="color" id="colorPicker" data-testid="bean-color-picker" aria-label="色を選ぶ" value="${hex || '#FFFFFF'}" class="color-picker ${hex ? '' : 'unset'}">
+        <input id="colorHex" data-testid="bean-color-input" name="colorHex" type="text" value="${esc(hex)}" placeholder="#00FFFF" maxlength="7" autocapitalize="characters" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn" id="cameraBtn" data-testid="bean-color-camera">📷 カメラで色を取る</button>
+        <button type="button" class="btn" id="clearColor" data-testid="bean-color-clear">色なし</button>
+      </div>
+      <input type="file" id="photoPick" accept="image/*" hidden>
+      <div class="hint">ラベルの色をカメラで読み取るか、色見本をタップして選ぶか、色コード（例 #00FFFF）を入力できます。照明によって実際の色と少しずれます。</div>
+    </div>
+
     <button class="btn primary block" data-testid="save-button" type="submit">保存</button>
     ${id ? `<div class="btn-row"><button type="button" class="btn danger" data-testid="delete-button" id="delBtn">この豆を削除</button></div>
       <p class="hint">${usedCount ? `この豆は${usedCount}件の記録で使われているため削除できません。` : ''}</p>` : ''}
   </form>`;
   const form = $('#beanForm');
   trackDirty(form);
+  bindCombos(form);
+
+  // 色: カラーピッカー・色コード入力・カメラを連動
+  const picker = $('#colorPicker'), hexInput = $('#colorHex');
+  const setColor = h => {
+    h = normalizeHex(h);
+    hexInput.value = h;
+    picker.value = h || '#FFFFFF';
+    picker.classList.toggle('unset', !h);
+    hexInput.classList.remove('invalid');
+    dirty = true;
+  };
+  picker.addEventListener('input', () => setColor(picker.value));
+  hexInput.addEventListener('input', () => {
+    const h = normalizeHex(hexInput.value);
+    if (h) { picker.value = h; picker.classList.remove('unset'); }
+  });
+  hexInput.addEventListener('blur', () => { const h = normalizeHex(hexInput.value); if (h) hexInput.value = h; });
+  $('#clearColor').addEventListener('click', () => setColor(''));
+  $('#cameraBtn').addEventListener('click', () => openColorCamera(setColor, $('#photoPick')));
+
   form.addEventListener('submit', async e => {
     e.preventDefault();
     const errors = [];
     const name = form.elements.name.value.trim();
     if (!name) errors.push(['name', '銘柄を入力してください']);
+    const rawHex = hexInput.value.trim();
+    const colorHex = normalizeHex(rawHex);
+    if (rawHex && !colorHex) errors.push(['colorHex', '色コードは #00FFFF のように # と16進数6桁で入力してください']);
     showErrors(form, errors);
     if (errors.length) return;
     const now = nowISO();
-    const rec = {
-      id: bean.id || uid(), name,
-      origin: form.elements.origin.value.trim(),
-      roastLevel: form.elements.roastLevel.value,
-      roastDate: form.elements.roastDate.value,
-      shop: form.elements.shop.value.trim(),
-      createdAt: bean.createdAt || now, updatedAt: now,
-    };
+    const rec = { id: bean.id || uid(), name, colorHex, createdAt: bean.createdAt || now, updatedAt: now };
+    for (const k of BEAN_TEXT_FIELDS) rec[k] = form.elements[k].value.trim();
     await db.put('beans', rec);
     if (id) { // 記録側の豆名も更新
       const brews = (await db.all('brews')).filter(x => x.beanId === id && x.beanName !== name);
@@ -672,6 +816,116 @@ async function viewBeanForm(id, ret) {
   }
 }
 
+/* ---------------- カメラで色を取る ---------------- */
+/** 画像の (cx, cy) を中心とした size 四方の平均色。明るすぎる反射(テカリ)は除外 */
+function sampleColor(ctx, cx, cy, size) {
+  const x = Math.max(0, Math.round(cx - size / 2)), y = Math.max(0, Math.round(cy - size / 2));
+  const w = Math.max(1, Math.min(size, ctx.canvas.width - x)), h = Math.max(1, Math.min(size, ctx.canvas.height - y));
+  const d = ctx.getImageData(x, y, w, h).data;
+  let r = 0, g = 0, b = 0, n = 0, r2 = 0, g2 = 0, b2 = 0, n2 = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    r2 += d[i]; g2 += d[i + 1]; b2 += d[i + 2]; n2++;
+    if (d[i] > 250 && d[i + 1] > 250 && d[i + 2] > 250) continue;
+    r += d[i]; g += d[i + 1]; b += d[i + 2]; n++;
+  }
+  if (n < n2 * 0.3) { r = r2; g = g2; b = b2; n = n2; }
+  const hx = v => Math.round(v / n).toString(16).padStart(2, '0');
+  return ('#' + hx(r) + hx(g) + hx(b)).toUpperCase();
+}
+
+function openColorCamera(onPick, fileInput) {
+  const ov = document.createElement('div');
+  ov.className = 'cam-overlay';
+  ov.setAttribute('data-testid', 'color-camera');
+  ov.innerHTML = `
+    <div class="cam-stage">
+      <video playsinline autoplay muted></video>
+      <canvas class="photo" hidden></canvas>
+      <div class="reticle"></div>
+    </div>
+    <div class="cam-msg">ラベルの色を中央の枠に合わせてください</div>
+    <div class="cam-bar">
+      <span class="color-swatch" data-testid="color-camera-swatch"></span><span class="cam-hex" data-testid="color-camera-hex">—</span>
+    </div>
+    <div class="cam-actions">
+      <button type="button" class="btn" data-act="cancel">キャンセル</button>
+      <button type="button" class="btn" data-act="photo">写真から</button>
+      <button type="button" class="btn primary" data-act="ok" data-testid="color-camera-ok" disabled>この色に決定</button>
+    </div>`;
+  document.body.appendChild(ov);
+  const video = $('video', ov), photo = $('canvas.photo', ov), reticle = $('.reticle', ov);
+  const sw = $('.color-swatch', ov), hexEl = $('.cam-hex', ov), okBtn = $('[data-act=ok]', ov), msg = $('.cam-msg', ov);
+  const work = document.createElement('canvas');
+  const wctx = work.getContext('2d', { willReadFrequently: true });
+  let stream = null, timer = null, current = '';
+  const show = h => { current = h; sw.style.background = h; hexEl.textContent = h; okBtn.disabled = !h; };
+  const close = () => {
+    clearInterval(timer);
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    ov.remove();
+    if (currentCleanup === close) currentCleanup = null;
+  };
+  currentCleanup = close; // 画面移動時にもカメラを止める
+  $('[data-act=cancel]', ov).onclick = close;
+  okBtn.onclick = () => { if (current) onPick(current); close(); };
+
+  // 写真から: 撮影/選択した画像をタップした場所の色を取る（画像は保存しない）
+  const usePhoto = () => {
+    fileInput.value = '';
+    fileInput.onchange = () => {
+      const f = fileInput.files && fileInput.files[0];
+      if (!f) return;
+      const img = new Image();
+      img.onload = () => {
+        clearInterval(timer);
+        if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+        video.hidden = true; photo.hidden = false;
+        const scale = Math.min(1, 1200 / Math.max(img.width, img.height));
+        photo.width = Math.round(img.width * scale); photo.height = Math.round(img.height * scale);
+        const pctx = photo.getContext('2d', { willReadFrequently: true });
+        pctx.drawImage(img, 0, 0, photo.width, photo.height);
+        URL.revokeObjectURL(img.src);
+        const pick = (cx, cy) => {
+          show(sampleColor(pctx, cx, cy, Math.max(6, Math.round(Math.min(photo.width, photo.height) / 40))));
+          const rect = photo.getBoundingClientRect(), stage = photo.parentElement.getBoundingClientRect();
+          reticle.style.left = (rect.left - stage.left + cx / photo.width * rect.width) + 'px';
+          reticle.style.top = (rect.top - stage.top + cy / photo.height * rect.height) + 'px';
+        };
+        pick(photo.width / 2, photo.height / 2);
+        msg.textContent = '色を取りたい場所をタップしてください';
+        photo.onclick = ev => {
+          const rect = photo.getBoundingClientRect();
+          pick((ev.clientX - rect.left) / rect.width * photo.width, (ev.clientY - rect.top) / rect.height * photo.height);
+        };
+      };
+      img.src = URL.createObjectURL(f);
+    };
+    fileInput.click();
+  };
+  $('[data-act=photo]', ov).onclick = usePhoto;
+
+  // ライブカメラ（使えなければ「写真から」と色コード入力で代替）
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    msg.textContent = 'この環境ではカメラ映像を使えません。「写真から」で写真を選ぶか、「キャンセル」で閉じて色コード（例 #00FFFF）を入力してください。';
+    return;
+  }
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false }).then(s => {
+    if (!ov.isConnected) { s.getTracks().forEach(t => t.stop()); return; }
+    stream = s;
+    video.srcObject = s;
+    timer = setInterval(() => {
+      if (!video.videoWidth) return;
+      const vw = video.videoWidth, vh = video.videoHeight, size = Math.round(Math.min(vw, vh) / 12);
+      work.width = size; work.height = size;
+      wctx.drawImage(video, (vw - size) / 2, (vh - size) / 2, size, size, 0, 0, size, size);
+      show(sampleColor(wctx, size / 2, size / 2, size));
+    }, 200);
+  }).catch(err => {
+    console.warn('camera', err);
+    msg.textContent = 'カメラを使えませんでした（許可されていない可能性があります）。「写真から」で写真を選ぶか、「キャンセル」で閉じて色コード（例 #00FFFF）を入力してください。';
+  });
+}
+
 /* ---------------- レシピ ---------------- */
 async function viewRecipeList() {
   setHeader('レシピ'); setTab('recipes');
@@ -679,10 +933,10 @@ async function viewRecipeList() {
   const count = new Map();
   for (const b of brews) count.set(b.recipeId, (count.get(b.recipeId) || 0) + 1);
   let html = '';
-  for (const dev of DEVICES) {
+  for (const dev of deviceList(recipes)) {
     const rs = recipes.filter(r => r.device === dev).sort(byNameJa);
     if (!rs.length) continue;
-    html += `<h2>${esc(DEVICE_LABEL[dev])}</h2><ul class="list">` + rs.map(r => `<li data-testid="list-item"><a href="#/recipes/${esc(r.id)}"><div class="item">
+    html += `<h2>${esc(deviceLabel(dev))}</h2><ul class="list">` + rs.map(r => `<li data-testid="list-item"><a href="#/recipes/${esc(r.id)}"><div class="item">
       <div class="row1"><span>${esc(recipeSummary(r))}</span><span>${count.get(r.id) || 0}回</span></div>
       <div class="main">${esc(r.name)}</div>
       ${r.steps && r.steps.length ? `<div class="sub">${r.steps.length}ステップ</div>` : ''}
@@ -700,7 +954,7 @@ async function viewRecipeDetail(id) {
   const brews = (await db.all('brews')).filter(b => b.recipeId === id).sort((a, b) => new Date(b.brewedAt) - new Date(a.brewedAt));
   view().innerHTML = `
     <div class="card">
-      <div class="main"><strong>${esc(r.name)}</strong> <span class="badge">${esc(DEVICE_LABEL[r.device] || r.device)}</span></div>
+      <div class="main"><strong>${esc(r.name)}</strong> <span class="badge">${esc(deviceLabel(r.device))}</span></div>
       <dl class="kv" style="margin-top:8px">
         <dt>豆の量</dt><dd>${r.doseG != null ? esc(r.doseG) + ' g' : '—'}</dd>
         <dt>湯量</dt><dd>${r.waterMl != null ? esc(r.waterMl) + ' ml' : '—'}${ratio(r) ? `<span class="muted small">（${esc(ratio(r))}）</span>` : ''}</dd>
@@ -739,10 +993,11 @@ async function viewRecipeForm(id, ret) {
     setHeader('レシピを編集', `#/recipes/${id}`);
   } else setHeader('レシピを登録', ret === 'brew' ? brewReturnHash() : '#/recipes');
   const allRecipes = await db.all('recipes');
+  const devs = deviceList(allRecipes, await db.all('brews'));
 
   view().innerHTML = `<form id="recipeForm" novalidate>
     <div class="field"><label for="name">レシピ名<span class="req">必須</span></label><input id="name" data-testid="recipe-name" name="name" type="text" value="${esc(r.name)}" required placeholder="例: 4:6メソッド / スイッチ ハイブリッド"></div>
-    ${recipeFieldsHTML(r)}
+    ${recipeFieldsHTML(r, '', devs)}
     ${id ? `
       <div class="notice small">「上書き保存」しても、過去の記録に残っているレシピ内容は変わりません（記録ごとに使った内容を保存しています）。</div>
       <div class="btn-row">
@@ -755,6 +1010,7 @@ async function viewRecipeForm(id, ret) {
   </form>`;
   const form = $('#recipeForm');
   trackDirty(form);
+  bindCombos(form);
   form.addEventListener('submit', async e => {
     e.preventDefault();
     const mode = (e.submitter && e.submitter.dataset.mode) || (id ? 'overwrite' : 'new');
@@ -789,6 +1045,13 @@ async function viewRecipeForm(id, ret) {
 }
 
 /* ---------------- データ（書き出し・読み込み） ---------------- */
+/** 豆の属性（書き出し用。v1.0 のデータには無い項目は空文字） */
+function beanContent(b) {
+  return {
+    origin: b.origin || '', processor: b.processor || '', altitudeM: b.altitudeM || '', process: b.process || '', variety: b.variety || '',
+    roastLevel: b.roastLevel || '', roastDate: b.roastDate || '', shop: b.shop || '', colorHex: normalizeHex(b.colorHex),
+  };
+}
 async function buildExport() {
   const [beans, recipes, brews] = await Promise.all([db.all('beans'), db.all('recipes'), db.all('brews')]);
   const beanMap = new Map(beans.map(b => [b.id, b]));
@@ -800,9 +1063,9 @@ async function buildExport() {
     schemaVersion: SCHEMA_VERSION,
     appVersion: APP_VERSION,
     exportedAt: nowISO(),
-    description: 'コーヒー抽出記録。brews の各記録には、その時に使った豆(bean)とレシピ内容(recipe, 注湯ステップ含む)が含まれます。recipeModified=true は登録済みレシピから一部変更して抽出したことを示します。',
+    description: 'コーヒー抽出記録。brews の各記録には、その時に使った豆(bean)とレシピ内容(recipe, 注湯ステップ含む)が含まれます。recipeModified=true は登録済みレシピから一部変更して抽出したことを示します。bean.colorHex はパッケージの色ラベル(#RRGGBB)、altitudeM は標高(m, 範囲の場合あり)です。',
     counts: { beans: beans.length, recipes: recipes.length, brews: brews.length },
-    beans: beans.map(b => ({ id: b.id, name: b.name, origin: b.origin || '', roastLevel: b.roastLevel || '', roastDate: b.roastDate || '', shop: b.shop || '', createdAt: b.createdAt, updatedAt: b.updatedAt })),
+    beans: beans.map(b => ({ id: b.id, name: b.name, ...beanContent(b), createdAt: b.createdAt, updatedAt: b.updatedAt })),
     recipes: recipes.map(r => ({ id: r.id, name: r.name, ...recipeContent(r), basedOnRecipeId: r.basedOnRecipeId || null, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     brews: brews.map(b => {
       const bean = beanMap.get(b.beanId);
@@ -812,7 +1075,7 @@ async function buildExport() {
         brewedAt: b.brewedAt,
         beanId: b.beanId,
         beanName: bean ? bean.name : (b.beanName || ''),
-        bean: bean ? { origin: bean.origin || '', roastLevel: bean.roastLevel || '', roastDate: bean.roastDate || '', shop: bean.shop || '' } : null,
+        bean: bean ? beanContent(bean) : null,
         daysSinceRoast,
         recipeId: b.recipeId,
         recipeName: b.recipeName || '',
@@ -847,16 +1110,20 @@ function normalizeImport(data) {
   };
   const beans = data.beans.map((b, i) => {
     checkId(b, 'beans', i);
-    return { id: str(b.id), name: str(b.name) || '(名称なし)', origin: str(b.origin), roastLevel: str(b.roastLevel), roastDate: str(b.roastDate), shop: str(b.shop), createdAt: str(b.createdAt) || nowISO(), updatedAt: str(b.updatedAt) || nowISO() };
+    // schemaVersion 1 には processor / altitudeM / process / variety / colorHex が無い → 空で補う
+    return {
+      id: str(b.id), name: str(b.name) || '(名称なし)', origin: str(b.origin), processor: str(b.processor), altitudeM: str(b.altitudeM), process: str(b.process), variety: str(b.variety),
+      roastLevel: str(b.roastLevel), roastDate: str(b.roastDate), shop: str(b.shop), colorHex: normalizeHex(b.colorHex), createdAt: str(b.createdAt) || nowISO(), updatedAt: str(b.updatedAt) || nowISO(),
+    };
   });
-  const rc = r => ({ device: str(r && r.device), doseG: num(r && r.doseG), waterMl: num(r && r.waterMl), waterTempC: num(r && r.waterTempC), grindSize: str(r && r.grindSize), steps: Array.isArray(r && r.steps) ? r.steps.map(str).filter(Boolean) : [] });
+  const rc = r => ({ device: normalizeDevice(r && r.device), doseG: num(r && r.doseG), waterMl: num(r && r.waterMl), waterTempC: num(r && r.waterTempC), grindSize: str(r && r.grindSize), steps: Array.isArray(r && r.steps) ? r.steps.map(str).filter(Boolean) : [] });
   const recipes = data.recipes.map((r, i) => {
     checkId(r, 'recipes', i);
     return { id: str(r.id), name: str(r.name) || '(名称なし)', ...rc(r), basedOnRecipeId: r.basedOnRecipeId ? str(r.basedOnRecipeId) : null, createdAt: str(r.createdAt) || nowISO(), updatedAt: str(r.updatedAt) || nowISO() };
   });
   const brews = data.brews.map((b, i) => {
     checkId(b, 'brews', i);
-    if (!b.brewedAt || isNaN(new Date(b.brewedAt))) throw new Error(`brews の${i + 1}件目の日時が正しくありません`);
+    if (!b || !b.brewedAt || isNaN(new Date(b.brewedAt))) throw new Error(`brews の${i + 1}件目の日時が正しくありません`);
     return {
       id: str(b.id), brewedAt: str(b.brewedAt), beanId: str(b.beanId), beanName: str(b.beanName), recipeId: str(b.recipeId), recipeName: str(b.recipeName),
       recipe: rc(b.recipe), recipeModified: !!b.recipeModified, brewTimeSec: num(b.brewTimeSec), yieldAmount: num(b.yieldAmount), yieldUnit: b.yieldUnit === 'g' ? 'g' : 'ml',

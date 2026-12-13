@@ -1,4 +1,4 @@
-# コーヒー抽出記録アプリ（v1.0.1）
+# コーヒー抽出記録アプリ（v1.1.1）
 
 仕様書「Apps Spec.md」v0.2 に基づく、iPhone の Chrome で使う自分専用の PWA です。
 ビルド不要・外部ライブラリなし（HTML / CSS / JavaScript のみ）。
@@ -29,10 +29,13 @@ Chrome で http://localhost:8000 を開く（`index.html` を直接ダブルク�
 3. 以後はホーム画面の「抽出記録」アイコンから開く（タブ版とはデータが別）。
 
 ## 画面
-- **記録**: 一覧（器具で絞り込み）→ 詳細 → 編集・削除・「同じ条件で記録」。右下＋で新規。
-- **豆**: 一覧・登録・編集（記録で使用中の豆は削除不可）。
-- **レシピ**: 器具ごとの一覧・詳細・登録・上書き保存・別レシピとして保存。
-- **データ**: JSON書き出し（共有シート→「ファイルに保存」）・JSON読み込み（全置き換え）。
+- **記録**: 月ごとにまとめた一覧（最新の月が開いた状態。器具で絞り込み）→ 詳細 → 編集・削除・「同じ条件で記録」。右下＋で新規。
+  抽出時間は数字だけで入力できる（330 → 3:30、45 → 0:45。3:30 / 3.30 も可）。
+- **豆**: 一覧（カード左に色ラベル）・登録・編集。項目は銘柄・産地・精製所・標高・精製方法・品種・焙煎度・焙煎日・購入店・パッケージの色。
+  産地・精製方法・品種・購入店は自由入力＋「候補」（過去の入力）から選択。
+  色はカメラ（中央の枠の色を読み取る）／写真から（タップした場所）／色見本／色コード入力のどれでも設定できる。写真は保存しない。
+- **レシピ**: 器具ごとの一覧・詳細・登録・上書き保存・別レシピとして保存。器具は自由入力＋「候補」（既定3種＋使ったことのある器具）。
+- **データ**: JSON書き出し（共有シート→「ファイルに保存」）・JSON読み込み（全置き換え。v1.0系で書き出したファイルも読める）。
 
 ## データの考え方
 - 記録には「その時に使ったレシピ内容（注湯ステップ含む）」をコピーして保存します。
@@ -40,22 +43,24 @@ Chrome で http://localhost:8000 を開く（`index.html` を直接ダブルク�
 - 記録画面でレシピの数値などを変えると「変更あり」として記録されます。
   「別レシピとして保存する」にチェックすると、新しいレシピとしても登録されます（元のレシピは残る）。
 
-## 書き出しJSONの形式（schemaVersion 1）
+## 書き出しJSONの形式（schemaVersion 2）
 ```
 {
-  "format": "coffee-brew-log", "schemaVersion": 1, "appVersion": "1.0.0",
+  "format": "coffee-brew-log", "schemaVersion": 2, "appVersion": "1.1.1",
   "exportedAt": "2026-12-13T08:30:00+09:00",
   "counts": { "beans": n, "recipes": n, "brews": n },
-  "beans":   [{ id, name, origin, roastLevel, roastDate, shop, createdAt, updatedAt }],
+  "beans":   [{ id, name, origin, processor, altitudeM, process, variety, roastLevel, roastDate, shop, colorHex, createdAt, updatedAt }],
   "recipes": [{ id, name, device, doseG, waterMl, waterTempC, grindSize, steps[], basedOnRecipeId, createdAt, updatedAt }],
-  "brews":   [{ id, brewedAt, beanId, beanName, bean{origin,roastLevel,roastDate,shop}, daysSinceRoast,
+  "brews":   [{ id, brewedAt, beanId, beanName,
+                bean{origin,processor,altitudeM,process,variety,roastLevel,roastDate,shop,colorHex}, daysSinceRoast,
                 recipeId, recipeName, recipeModified, recipe{device,doseG,waterMl,waterTempC,grindSize,steps[]},
                 brewTimeSec, brewTime, yieldAmount, yieldUnit, tasteComment, createdAt, updatedAt }]
 }
 ```
-- `device` は `"V60"` / `"V60 Neo Switch"` / `"AeroPress"`。
-- `yieldUnit` は `"ml"` または `"g"`。`brewTime` は "2:45" 形式、`brewTimeSec` は秒数。
-- 日時はタイムゾーン付きISO形式。
+- `device`: 既定の3器具は `"V60"` / `"V60 Neo Switch"` / `"AeroPress"`（「エアロプレス」等と入力しても既定値にそろえる）。それ以外は入力した名前。
+- `processor` 精製所 / `altitudeM` 標高(m, 文字列。"1800-2100" のような範囲も可) / `process` 精製方法 / `variety` 品種 / `colorHex` パッケージの色 `"#RRGGBB"`（未設定は ""）。
+- `yieldUnit` は `"ml"` または `"g"`。`brewTime` は "2:45" 形式、`brewTimeSec` は秒数。日時はタイムゾーン付きISO形式。
+- 互換性: schemaVersion 1（v1.0.x）のファイルも読み込める（新項目は空で補う）。端末内のデータは移行処理なしでそのまま使える。
 
 ## 更新を配布するとき
-`sw.js` の `CACHE` の版数（例 `coffee-log-v1.0.1`）と `app.js` の `APP_VERSION` を上げてください。
+`sw.js` の `CACHE` の版数（例 `coffee-log-v1.1.1`）と `app.js` の `APP_VERSION` を上げてください。

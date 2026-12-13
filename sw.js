@@ -1,7 +1,7 @@
 /* オフライン対応用 Service Worker
  * アプリ本体のファイルをキャッシュし、オフラインでも起動できるようにする。
  * 更新を配布するときは CACHE の版数を上げる。 */
-const CACHE = 'coffee-log-v1.0.1';
+const CACHE = 'coffee-log-v1.1.1';
 const ASSETS = [
   './',
   './index.html',
