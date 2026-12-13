@@ -2,7 +2,7 @@
  * - オンライン時は常にネットワークから最新を取得し（HTTPキャッシュも通さない）、取得できたらキャッシュを更新する。
  * - オフライン時だけキャッシュを使う。
  * 更新を配布するときは CACHE の版数を上げる。 */
-const CACHE = 'coffee-log-v1.2.0';
+const CACHE = 'coffee-log-v1.2.1';
 const ASSETS = [
   './',
   './index.html',

@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 const EXPORT_FORMAT = 'coffee-brew-log';
 const SCHEMA_VERSION = 3; // v1.2.0: 器具の写真 devices[] を追加。 v1.1.0: 豆に processor / altitudeM / process / variety / colorHex を追加。器具は自由入力
 const DEVICES = ['V60', 'V60 Neo Switch', 'AeroPress'];
@@ -52,8 +52,18 @@ function openDB() {
       for (const s of [...STORES, 'devices']) if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: 'id' });
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'key' });
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const d = req.result;
+      // 新しい版が別の画面でデータベースを更新しようとしたら、こちらは閉じて読み直す
+      d.onversionchange = () => { d.close(); location.reload(); };
+      resolve(d);
+    };
     req.onerror = () => reject(req.error);
+    // 古い版の画面が開いたままだと更新を待たされる（その旨を表示。古い画面が閉じれば自動で続行）
+    req.onblocked = () => {
+      const v = document.getElementById('view');
+      if (v) v.innerHTML = '<div class="card">アプリを更新しています。別のタブやウィンドウでこのアプリを開いている場合は、それを閉じてください。</div>';
+    };
   });
   return dbPromise;
 }
