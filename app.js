@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.2.2';
 const EXPORT_FORMAT = 'coffee-brew-log';
 const SCHEMA_VERSION = 3; // v1.2.0: 器具の写真 devices[] を追加。 v1.1.0: 豆に processor / altitudeM / process / variety / colorHex を追加。器具は自由入力
 const DEVICES = ['V60', 'V60 Neo Switch', 'AeroPress'];
@@ -287,7 +287,7 @@ function enableSwipe(root, onDelete) {
       if (!decided && (Math.abs(mx) > 8 || Math.abs(my) > 8)) { decided = true; horizontal = Math.abs(mx) > Math.abs(my); if (horizontal) { content.setPointerCapture(e.pointerId); content.style.transition = 'none'; } }
       if (!horizontal) return;
       moved = true;
-      dx = Math.max(-OPEN * 1.6, Math.min(0, base + mx));
+      dx = Math.max(-OPEN, Math.min(0, base + mx)); // 削除ボタンの幅で止める
       content.style.transform = `translateX(${dx}px)`;
     });
     const end = () => {
@@ -452,7 +452,7 @@ async function viewBrewList() {
   }
   const due = await backupDue();
   const banner = due ? `<div class="backup-banner" data-testid="backup-banner">
-      <div><strong>${due.schedule === 'weekly' ? '今週' : '月末'}のバックアップの時期です</strong><div class="small">記録をJSONに書き出して iCloud Drive などに保存しましょう。</div></div>
+      <div>${due.preview ? '<span class="badge" style="margin-bottom:4px">お試し表示</span><br>' : ''}<strong>${due.schedule === 'weekly' ? '今週' : '月末'}のバックアップの時期です</strong><div class="small">記録をJSONに書き出して iCloud Drive などに保存しましょう。</div></div>
       <div class="btn-row" style="margin-top:8px"><button type="button" class="btn primary" id="backupNow" data-testid="backup-now">今すぐ保存</button><button type="button" class="btn" id="backupLater" data-testid="backup-later">あとで</button></div>
     </div>` : '';
   view().innerHTML = `${banner}${brews.length ? `<div class="chips">${chips}</div>` : ''}${body}
@@ -463,7 +463,7 @@ async function viewBrewList() {
   if (due) {
     $('#backupNow').onclick = async () => { if (await exportBackup()) viewBrewList(); };
     $('#backupLater').onclick = async () => {
-      await db.setMeta('backupSnoozeUntil', new Date(Date.now() + 24 * 3600 * 1000).toISOString()); // 明日また表示
+      if (!due.preview) await db.setMeta('backupSnoozeUntil', new Date(Date.now() + 24 * 3600 * 1000).toISOString()); // 明日また表示（お試し表示では止めない）
       viewBrewList();
     };
   }
@@ -1308,8 +1308,21 @@ function lastBackupDue(schedule, now = new Date()) {
   if (today.getTime() === lastOfThisMonth.getTime()) return today;
   return new Date(today.getFullYear(), today.getMonth(), 0); // 先月末
 }
+/** 次にお知らせが出る日の説明 */
+function nextDueText(schedule, lastExport) {
+  if (schedule === 'off') return 'お知らせはオフです';
+  const due = lastBackupDue(schedule);
+  const fmt = d => `${d.getMonth() + 1}/${d.getDate()}`;
+  if (!lastExport || new Date(lastExport) < due) return `${fmt(due)} の分がまだです`;
+  let next;
+  if (schedule === 'weekly') next = new Date(due.getFullYear(), due.getMonth(), due.getDate() + 7);
+  else { const t = new Date(); next = new Date(t.getFullYear(), t.getMonth() + 1, 0); if (next <= due) next = new Date(t.getFullYear(), t.getMonth() + 2, 0); }
+  return `次は ${fmt(next)} 以降`;
+}
 /** お知らせを出すべきか（記録が1件以上あり、直近の期日以降に書き出していない） */
 async function backupDue() {
+  // データ画面の「お知らせを試す」から来たときは、期日に関係なく1回だけ表示
+  if (await db.getMeta('backupPreview')) { await db.setMeta('backupPreview', null); return { schedule: await getBackupSchedule(), due: new Date(), preview: true }; }
   const schedule = await getBackupSchedule();
   if (schedule === 'off') return null;
   const [last, snooze, brews] = await Promise.all([db.getMeta('lastExportAt'), db.getMeta('backupSnoozeUntil'), db.all('brews')]);
@@ -1399,7 +1412,8 @@ async function viewData() {
         <select id="backupSchedule" data-testid="backup-schedule">
           ${[['monthly', '毎月末'], ['weekly', '毎週日曜'], ['off', 'お知らせしない']].map(([v, l]) => `<option value="${v}" ${schedule === v ? 'selected' : ''}>${l}</option>`).join('')}
         </select>
-        <div class="hint">その日を過ぎて最初にアプリを開いたとき、記録画面の上にお知らせを出します。ボタン1つで保存できます。</div></div>
+        <div class="hint">その日を過ぎて最初にアプリを開いたとき、記録画面の上にお知らせを出します（${esc(nextDueText(schedule, lastExport))}）。ボタン1つで保存できます。</div>
+        <button type="button" class="btn block" id="backupPreviewBtn" data-testid="backup-preview" style="margin-top:8px">お知らせを今すぐ表示して試す</button></div>
     </div>
 
     <h2>読み込み（復元）</h2>
@@ -1421,6 +1435,7 @@ async function viewData() {
 
   $('#updateBtn').addEventListener('click', checkForUpdate);
   $('#exportBtn').addEventListener('click', async () => { if (await exportBackup()) viewData(); });
+  $('#backupPreviewBtn').addEventListener('click', async () => { await db.setMeta('backupPreview', true); go('#/brews'); });
   $('#backupSchedule').addEventListener('change', async e => {
     await db.setMeta('backupSchedule', e.target.value);
     await db.setMeta('backupSnoozeUntil', null);

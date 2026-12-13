@@ -172,13 +172,19 @@ details.month > summary > span:first-child { flex: 1; }
 .cam-actions .btn { flex: 1; }
 
 /* ---- v1.2.0 ---- */
-/* 下に引っ張ったときだけ見えるコーヒー豆の柄（ページ全体の背景＝html。中身は body の色で覆う） */
-html {
-  background-color: #5a361f;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='%237a4b2c'%3E%3Cg transform='translate(16 18) rotate(-30)'%3E%3Cellipse rx='7' ry='10'/%3E%3C/g%3E%3Cg transform='translate(48 48) rotate(25)'%3E%3Cellipse rx='7' ry='10'/%3E%3C/g%3E%3C/g%3E%3Cg fill='none' stroke='%235a361f' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath transform='translate(16 18) rotate(-30)' d='M0 -9 C-3 -4 3 4 0 9'/%3E%3Cpath transform='translate(48 48) rotate(25)' d='M0 -9 C-3 -4 3 4 0 9'/%3E%3C/g%3E%3C/svg%3E");
-  background-size: 64px 64px;
+/* 下に引っ張ったときだけ見えるコーヒー豆の柄
+ * iPhone(WebKit)は引っ張った余白に背景「画像」を描かず、ページの背景「色」で塗るため、
+ *  1) ページ最上部より上に柄の帯（body::before）を置いて、引っ張ると帯そのものが見えるようにする
+ *  2) 余白を塗る色を白でなく茶色にする（body を透明にし、html の色が使われるようにする）
+ * 中身の明るい背景は main に持たせる。 */
+:root { --bean-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='%237a4b2c'%3E%3Cg transform='translate(16 18) rotate(-30)'%3E%3Cellipse rx='7' ry='10'/%3E%3C/g%3E%3Cg transform='translate(48 48) rotate(25)'%3E%3Cellipse rx='7' ry='10'/%3E%3C/g%3E%3C/g%3E%3Cg fill='none' stroke='%235a361f' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath transform='translate(16 18) rotate(-30)' d='M0 -9 C-3 -4 3 4 0 9'/%3E%3Cpath transform='translate(48 48) rotate(25)' d='M0 -9 C-3 -4 3 4 0 9'/%3E%3C/g%3E%3C/svg%3E"); }
+html { background-color: #5a361f; background-image: var(--bean-pattern); background-size: 64px 64px; }
+body { background: transparent; min-height: 100vh; min-height: 100dvh; position: relative; }
+body::before {
+  content: ''; position: absolute; left: 0; right: 0; top: -100vh; height: 100vh; pointer-events: none;
+  background-color: #5a361f; background-image: var(--bean-pattern); background-size: 64px 64px; background-position: left bottom;
 }
-body { min-height: 100vh; min-height: 100dvh; }
+main { background: var(--bg); box-shadow: 0 0 0 100vmax var(--bg); clip-path: inset(0 -100vmax); /* 横向き・広い画面でも左右を明るい色で塗る */ min-height: calc(100vh - 48px); min-height: calc(100dvh - 48px - env(safe-area-inset-top)); }
 
 /* フッターの1色アイコン */
 .tabbar a .ti { display: flex; height: 26px; align-items: center; }
