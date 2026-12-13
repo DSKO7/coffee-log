@@ -130,7 +130,7 @@ ol.steps li { margin-bottom: 2px; }
 /* 自由入力＋候補 */
 .combo { display: flex; gap: 6px; }
 .combo input { flex: 1; min-width: 0; }
-.combo .combo-pick { flex: 0 0 84px; width: 84px; color: var(--brown); font-weight: 600; font-size: 15px; background-color: var(--brown-light); border-color: var(--brown-light); }
+.combo .combo-pick { flex: 0 0 84px; width: 84px; color: var(--brown); font-weight: 600; font-size: 16px; background-color: var(--brown-light); border-color: var(--brown-light); }
 .combo .combo-pick:disabled { opacity: .45; }
 
 /* 色 */
@@ -173,18 +173,20 @@ details.month > summary > span:first-child { flex: 1; }
 
 /* ---- v1.2.0 ---- */
 /* 下に引っ張ったときだけ見えるコーヒー豆の柄
- * iPhone(WebKit)は引っ張った余白に背景「画像」を描かず、ページの背景「色」で塗るため、
- *  1) ページ最上部より上に柄の帯（body::before）を置いて、引っ張ると帯そのものが見えるようにする
- *  2) 余白を塗る色を白でなく茶色にする（body を透明にし、html の色が使われるようにする）
- * 中身の明るい背景は main に持たせる。 */
-:root { --bean-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='%237a4b2c'%3E%3Cg transform='translate(16 18) rotate(-30)'%3E%3Cellipse rx='7' ry='10'/%3E%3C/g%3E%3Cg transform='translate(48 48) rotate(25)'%3E%3Cellipse rx='7' ry='10'/%3E%3C/g%3E%3C/g%3E%3Cg fill='none' stroke='%235a361f' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath transform='translate(16 18) rotate(-30)' d='M0 -9 C-3 -4 3 4 0 9'/%3E%3Cpath transform='translate(48 48) rotate(25)' d='M0 -9 C-3 -4 3 4 0 9'/%3E%3C/g%3E%3C/svg%3E"); }
-html { background-color: #5a361f; background-image: var(--bean-pattern); background-size: 64px 64px; }
-body { background: transparent; min-height: 100vh; min-height: 100dvh; position: relative; }
-body::before {
-  content: ''; position: absolute; left: 0; right: 0; top: -100vh; height: 100vh; pointer-events: none;
-  background-color: #5a361f; background-image: var(--bean-pattern); background-size: 64px 64px; background-position: left bottom;
+ * iPhone(WebKit)はページ全体を引っ張ったときの余白に背景画像も上にはみ出した要素も描かない（色だけ）。
+ * そこで、見出しとタブの間の領域（#scroller）を独立したスクロール領域にし、その「背景」に柄を敷く。
+ * スクロール領域の背景は中身と一緒には動かないため、中身(#view, 明るい色)を下に引っ張ると、上に柄が現れる。 */
+:root { --bean-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44' viewBox='0 0 44 44'%3E%3Cg fill='%237a4b2c'%3E%3Cg transform='translate(11 12) rotate(-30)'%3E%3Cellipse rx='7' ry='10'/%3E%3C/g%3E%3Cg transform='translate(33 34) rotate(25)'%3E%3Cellipse rx='7' ry='10'/%3E%3C/g%3E%3C/g%3E%3Cg fill='none' stroke='%235a361f' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath transform='translate(11 12) rotate(-30)' d='M0 -9 C-3 -4 3 4 0 9'/%3E%3Cpath transform='translate(33 34) rotate(25)' d='M0 -9 C-3 -4 3 4 0 9'/%3E%3C/g%3E%3C/svg%3E"); }
+html { background-color: #5a361f; }
+html, body { height: 100%; overflow: hidden; }
+body { background: #5a361f; display: flex; flex-direction: column; height: 100vh; height: 100dvh; min-height: 0; }
+.topbar { flex: none; }
+#scroller {
+  flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior-y: auto;
+  background-color: #5a361f; background-image: var(--bean-pattern); background-size: 44px 44px;
 }
-main { background: var(--bg); box-shadow: 0 0 0 100vmax var(--bg); clip-path: inset(0 -100vmax); /* 横向き・広い画面でも左右を明るい色で塗る */ min-height: calc(100vh - 48px); min-height: calc(100dvh - 48px - env(safe-area-inset-top)); }
+/* 中身は常に領域より1px高くして、短いページでも引っ張れるようにする。左右は広い画面でも明るい色で塗る */
+main { background: var(--bg); box-shadow: 0 0 0 100vmax var(--bg); clip-path: inset(0 -100vmax); min-height: calc(100% + 1px); }
 
 /* フッターの1色アイコン */
 .tabbar a .ti { display: flex; height: 26px; align-items: center; }
@@ -215,3 +217,7 @@ li.swipe .swipe-del svg { width: 22px; height: 22px; }
 .device-photo-btns { display: flex; gap: 8px; flex-wrap: wrap; }
 .backup-banner { background: #fff4e0; border: 1px solid #f0d3a6; border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
 .item .row1 span:last-child { white-space: nowrap; }
+
+/* v1.2.3: iPhone で16px未満の欄はタップ時に拡大されるため */
+input[type="color"] { font-size: 16px; }
+.topbar { cursor: pointer; }

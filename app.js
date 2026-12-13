@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.2.2';
+const APP_VERSION = '1.2.3';
 const EXPORT_FORMAT = 'coffee-brew-log';
 const SCHEMA_VERSION = 3; // v1.2.0: 器具の写真 devices[] を追加。 v1.1.0: 豆に processor / altitudeM / process / variety / colorHex を追加。器具は自由入力
 const DEVICES = ['V60', 'V60 Neo Switch', 'AeroPress'];
@@ -381,7 +381,7 @@ async function router() {
     const m = path.match(re);
     if (m) {
       try { await fn(m, q); } catch (e) { console.error(e); view().innerHTML = `<div class="card error">エラーが発生しました: ${esc(e.message)}</div>`; }
-      window.scrollTo(0, 0);
+      $('#scroller').scrollTop = 0; window.scrollTo(0, 0);
       return;
     }
   }
@@ -1512,5 +1512,10 @@ async function start() {
   lastHash = location.hash;
   router();
   setupServiceWorker();
+  // 見出しタップで一番上へ（入れ子スクロールでは iPhone の上端タップが効かないため）
+  document.querySelector('.topbar').addEventListener('click', (e) => {
+    if (e.target.closest('button, a, input')) return;
+    $('#scroller').scrollTo({ top: 0, behavior: 'smooth' });
+  });
 }
 document.addEventListener('DOMContentLoaded', start);
