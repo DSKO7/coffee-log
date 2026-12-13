@@ -170,3 +170,42 @@ details.month > summary > span:first-child { flex: 1; }
 .cam-hex { font-family: ui-monospace, Menlo, monospace; font-size: 20px; }
 .cam-actions { display: flex; gap: 8px; }
 .cam-actions .btn { flex: 1; }
+
+/* ---- v1.2.0 ---- */
+/* 下に引っ張ったときだけ見えるコーヒー豆の柄（ページ全体の背景＝html。中身は body の色で覆う） */
+html {
+  background-color: #5a361f;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='%237a4b2c'%3E%3Cg transform='translate(16 18) rotate(-30)'%3E%3Cellipse rx='7' ry='10'/%3E%3C/g%3E%3Cg transform='translate(48 48) rotate(25)'%3E%3Cellipse rx='7' ry='10'/%3E%3C/g%3E%3C/g%3E%3Cg fill='none' stroke='%235a361f' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath transform='translate(16 18) rotate(-30)' d='M0 -9 C-3 -4 3 4 0 9'/%3E%3Cpath transform='translate(48 48) rotate(25)' d='M0 -9 C-3 -4 3 4 0 9'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 64px 64px;
+}
+body { min-height: 100vh; min-height: 100dvh; }
+
+/* フッターの1色アイコン */
+.tabbar a .ti { display: flex; height: 26px; align-items: center; }
+.tabbar a .ti svg { width: 24px; height: 24px; }
+
+/* スワイプ削除 */
+li.swipe { position: relative; overflow: hidden; border-radius: 12px; }
+li.swipe .swipe-content { position: relative; z-index: 1; display: block; touch-action: pan-y; transition: transform .2s ease; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+li.swipe .swipe-del {
+  position: absolute; top: 0; right: 0; bottom: 0; width: 88px; z-index: 0;
+  border: 0; border-radius: 0 12px 12px 0; background: var(--danger); color: #fff;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+li.swipe .swipe-del svg { width: 22px; height: 22px; }
+.toast { display: flex; align-items: center; gap: 12px; }
+.toast[hidden] { display: none; }
+.toast-action { background: none; border: 0; color: #ffd8a8; font-weight: 700; font-size: 14px; min-height: 44px; min-width: 44px; padding: 0 8px; margin: -8px 0; cursor: pointer; }
+
+/* レシピのサムネイル */
+.recipe-item { display: flex; gap: 12px; align-items: center; }
+.recipe-item .recipe-body { flex: 1; min-width: 0; }
+.thumb { flex: 0 0 56px; width: 56px; height: 56px; border-radius: 10px; overflow: hidden; background: var(--brown-light); color: var(--brown); display: flex; align-items: center; justify-content: center; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb.icon svg { width: 34px; height: 34px; }
+.detail-thumb { float: right; margin-left: 10px; }
+.device-photo { display: flex; gap: 12px; align-items: center; }
+.device-photo .thumb { flex-basis: 72px; width: 72px; height: 72px; }
+.device-photo-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.backup-banner { background: #fff4e0; border: 1px solid #f0d3a6; border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
+.item .row1 span:last-child { white-space: nowrap; }

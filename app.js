@@ -5,9 +5,9 @@
  */
 'use strict';
 
-const APP_VERSION = '1.1.2';
+const APP_VERSION = '1.2.0';
 const EXPORT_FORMAT = 'coffee-brew-log';
-const SCHEMA_VERSION = 2; // v1.1.0: 豆に processor / altitudeM / process / variety / colorHex を追加。器具は自由入力
+const SCHEMA_VERSION = 3; // v1.2.0: 器具の写真 devices[] を追加。 v1.1.0: 豆に processor / altitudeM / process / variety / colorHex を追加。器具は自由入力
 const DEVICES = ['V60', 'V60 Neo Switch', 'AeroPress'];
 const DEVICE_LABEL = { 'V60': 'V60', 'V60 Neo Switch': 'V60 Neo スイッチ', 'AeroPress': 'エアロプレス' };
 const ROAST_LEVELS = ['浅煎り', '中浅煎り', '中煎り', '中深煎り', '深煎り'];
@@ -39,7 +39,7 @@ function normalizeHex(v) {
 
 /* ---------------- IndexedDB ---------------- */
 const DB_NAME = 'coffee-brew-log';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // v2: devices（器具の写真）
 const STORES = ['beans', 'recipes', 'brews'];
 let dbPromise = null;
 
@@ -49,7 +49,7 @@ function openDB() {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
-      for (const s of STORES) if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: 'id' });
+      for (const s of [...STORES, 'devices']) if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: 'id' });
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'key' });
     };
     req.onsuccess = () => resolve(req.result);
@@ -73,8 +73,9 @@ const db = {
   /** 全データを置き換え（1トランザクション。失敗時は何も変わらない） */
   async replaceAll(data) {
     const d = await openDB();
-    const tx = d.transaction(STORES, 'readwrite');
-    for (const s of STORES) {
+    const names = data.devices ? [...STORES, 'devices'] : STORES; // 器具の写真が無いファイル(v1/v2)なら今の写真は残す
+    const tx = d.transaction(names, 'readwrite');
+    for (const s of names) {
       const os = tx.objectStore(s);
       os.clear();
       for (const rec of data[s]) os.put(rec);
@@ -168,9 +169,16 @@ function recipeSummary(r) {
   if (rt) parts.push(rt);
   return parts.join(' / ');
 }
-function toast(msg, ms = 2200) {
+function toast(msg, ms = 2200, action = null) {
   const el = $('#toast');
   el.textContent = msg;
+  if (action) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'toast-action'; b.textContent = action.label;
+    b.setAttribute('data-testid', 'toast-action');
+    b.onclick = () => { el.hidden = true; clearTimeout(toast._t); action.run(); };
+    el.appendChild(b);
+  }
   el.hidden = false;
   clearTimeout(toast._t);
   toast._t = setTimeout(() => { el.hidden = true; }, ms);
@@ -206,6 +214,105 @@ function colorChip(hex, testid = 'bean-color-chip') {
   const h = normalizeHex(hex);
   return h ? `<span class="color-dot" data-testid="${testid}" style="background:${h}" title="${h}"></span>` : '';
 }
+/* ---- 器具のアイコン（写真が無いとき） ---- */
+const DEVICE_ICONS = {
+  'V60': '<path d="M4 6h16l-6 9h-4z" /><rect x="7" y="16" width="10" height="2" rx="1"/><path d="M8 19h8l-1 3H9z"/>',
+  'V60 Neo Switch': '<path d="M4 4h16l-6 8h-4z"/><rect x="9" y="12" width="6" height="2"/><path d="M6 15h12v3H6z"/><rect x="15" y="16" width="5" height="1.6" rx=".8"/><path d="M8 19h8l-1 3H9z"/>',
+  'AeroPress': '<rect x="7" y="2" width="10" height="3" rx="1"/><rect x="8" y="6" width="8" height="10" rx="1"/><path d="M5 17h14v2H5z"/><path d="M8 20h8l-1 2H9z"/>',
+  '_': '<path d="M4 8h13v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M17 9h2a3 3 0 0 1 0 6h-2v-2h2a1 1 0 0 0 0-2h-2z"/><rect x="3" y="20" width="16" height="2" rx="1"/>',
+};
+function deviceIconSVG(device) {
+  return `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${DEVICE_ICONS[device] || DEVICE_ICONS._}</svg>`;
+}
+/** レシピのサムネイル（器具の写真。無ければアイコン） */
+function deviceThumb(device, photos) {
+  const ph = photos && photos.get(device);
+  return ph ? `<span class="thumb" data-testid="recipe-thumb" data-photo="1"><img src="${ph}" alt=""></span>`
+            : `<span class="thumb icon" data-testid="recipe-thumb">${deviceIconSVG(device)}</span>`;
+}
+async function devicePhotoMap() {
+  const list = await db.all('devices');
+  return new Map(list.filter(d => d.photo).map(d => [d.id, d.photo]));
+}
+/** 画像ファイルを中央で正方形に切り抜き、小さなJPEG(data URL)にする */
+function imageToThumb(file, size = 192) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas'); c.width = size; c.height = size;
+      const s0 = Math.min(img.width, img.height);
+      c.getContext('2d').drawImage(img, (img.width - s0) / 2, (img.height - s0) / 2, s0, s0, 0, 0, size, size);
+      URL.revokeObjectURL(img.src);
+      resolve(c.toDataURL('image/jpeg', 0.8));
+    };
+    img.onerror = () => reject(new Error('画像を読み込めませんでした'));
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+/* ---- リストのスワイプ削除 ---- */
+const TRASH_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 3h6l1 2h4v2H4V5h4z"/><path d="M6 8h12l-1 13H7z"/></svg>';
+function swipeItem(kind, id, href, inner) {
+  return `<li data-testid="list-item" class="swipe" data-kind="${kind}" data-id="${esc(id)}">
+    <button type="button" class="swipe-del" data-testid="swipe-delete-button" aria-label="削除" tabindex="-1">${TRASH_SVG}<span>削除</span></button>
+    <a class="swipe-content" href="${href}">${inner}</a></li>`;
+}
+let openSwipe = null;
+function closeSwipe() { if (openSwipe) { openSwipe.style.transform = ''; openSwipe.closest('li').classList.remove('open'); openSwipe = null; } }
+/** 右から左になぞると削除ボタンが出る。onDelete(kind, id) */
+function enableSwipe(root, onDelete) {
+  const OPEN = 88;
+  $$('li.swipe', root).forEach(li => {
+    const content = $('.swipe-content', li);
+    let sx = 0, sy = 0, dx = 0, dragging = false, decided = false, horizontal = false, moved = false, base = 0;
+    content.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      sx = e.clientX; sy = e.clientY; dx = 0; dragging = true; decided = false; horizontal = false; moved = false;
+      base = openSwipe === content ? -OPEN : 0;
+      if (openSwipe && openSwipe !== content) closeSwipe();
+    });
+    content.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      const mx = e.clientX - sx, my = e.clientY - sy;
+      if (!decided && (Math.abs(mx) > 8 || Math.abs(my) > 8)) { decided = true; horizontal = Math.abs(mx) > Math.abs(my); if (horizontal) { content.setPointerCapture(e.pointerId); content.style.transition = 'none'; } }
+      if (!horizontal) return;
+      moved = true;
+      dx = Math.max(-OPEN * 1.6, Math.min(0, base + mx));
+      content.style.transform = `translateX(${dx}px)`;
+    });
+    const end = () => {
+      if (!dragging) return;
+      dragging = false;
+      content.style.transition = '';
+      if (!horizontal) return;
+      if (dx < -OPEN / 2) { content.style.transform = `translateX(${-OPEN}px)`; li.classList.add('open'); openSwipe = content; }
+      else { content.style.transform = ''; li.classList.remove('open'); if (openSwipe === content) openSwipe = null; }
+    };
+    content.addEventListener('pointerup', end);
+    content.addEventListener('pointercancel', end);
+    content.addEventListener('click', e => {
+      if (moved || openSwipe === content) { e.preventDefault(); if (!moved) closeSwipe(); }
+      moved = false;
+    });
+    $('.swipe-del', li).addEventListener('click', () => { closeSwipe(); onDelete(li.dataset.kind, li.dataset.id, li); });
+  });
+}
+document.addEventListener('pointerdown', e => { if (openSwipe && !e.target.closest('li.swipe.open')) closeSwipe(); });
+
+/** スワイプ削除の共通処理: すぐ削除し、数秒間は「元に戻す」 */
+async function deleteWithUndo(store, id, label, rerender) {
+  const rec = await db.get(store, id);
+  if (!rec) return;
+  if (store !== 'brews') {
+    const key = store === 'beans' ? 'beanId' : 'recipeId';
+    const used = (await db.all('brews')).filter(b => b[key] === id).length;
+    if (used) { toast(`この${label}は${used}件の記録で使われているため削除できません`, 3000); return; }
+  }
+  await db.del(store, id);
+  await rerender();
+  toast(`${label}を削除しました`, 5000, { label: '元に戻す', run: async () => { await db.put(store, rec); await rerender(); toast('元に戻しました'); } });
+}
+
 function byNameJa(a, b) { return (a.name || '').localeCompare(b.name || '', 'ja'); }
 
 /* レシピの中身（比較・スナップショット用） */
@@ -318,12 +425,12 @@ async function viewBrewList() {
       const bean = beanMap.get(b.beanId);
       const beanName = bean ? bean.name : (b.beanName || '(削除された豆)');
       const dev = b.recipe ? deviceLabel(b.recipe.device) : '';
-      return `<li data-testid="list-item"><a href="#/brews/${esc(b.id)}"><div class="item">
+      return swipeItem('brews', b.id, `#/brews/${esc(b.id)}`, `<div class="item">
         <div class="row1"><span>${esc(fmtDateTime(b.brewedAt))}</span>${dev ? `<span class="badge">${esc(dev)}</span>` : ''}</div>
         <div class="main">${bean ? colorChip(bean.colorHex) : ''}${esc(beanName)}</div>
         <div class="sub">${esc(b.recipeName || '')}${b.recipeModified ? '（変更あり）' : ''}${b.brewTimeSec != null ? ` ・ ${esc(fmtDuration(b.brewTimeSec))}` : ''}${b.yieldAmount != null ? ` ・ ${esc(b.yieldAmount)}${esc(b.yieldUnit || 'ml')}` : ''}</div>
         ${b.tasteComment ? `<div class="comment">${esc(b.tasteComment)}</div>` : ''}
-      </div></a></li>`;
+      </div>`);
     };
     body = groups.map((g, i) => {
       const open = openMonths.has(g.key) || (i === 0 && !closedMonths.has(g.key));
@@ -333,10 +440,23 @@ async function viewBrewList() {
       </details>`;
     }).join('');
   }
-  view().innerHTML = `${brews.length ? `<div class="chips">${chips}</div>` : ''}${body}
+  const due = await backupDue();
+  const banner = due ? `<div class="backup-banner" data-testid="backup-banner">
+      <div><strong>${due.schedule === 'weekly' ? '今週' : '月末'}のバックアップの時期です</strong><div class="small">記録をJSONに書き出して iCloud Drive などに保存しましょう。</div></div>
+      <div class="btn-row" style="margin-top:8px"><button type="button" class="btn primary" id="backupNow" data-testid="backup-now">今すぐ保存</button><button type="button" class="btn" id="backupLater" data-testid="backup-later">あとで</button></div>
+    </div>` : '';
+  view().innerHTML = `${banner}${brews.length ? `<div class="chips">${chips}</div>` : ''}${body}
     ${brews.length ? `<p class="muted small" style="text-align:center">${filtered.length}件</p>` : ''}
     <a class="fab" data-testid="add-button" href="#/brews/new" aria-label="新しい記録">＋</a>`;
   $$('.chip', view()).forEach(c => c.addEventListener('click', () => { brewFilter = c.dataset.f; viewBrewList(); }));
+  enableSwipe(view(), (kind, id) => deleteWithUndo('brews', id, '記録', viewBrewList));
+  if (due) {
+    $('#backupNow').onclick = async () => { if (await exportBackup()) viewBrewList(); };
+    $('#backupLater').onclick = async () => {
+      await db.setMeta('backupSnoozeUntil', new Date(Date.now() + 24 * 3600 * 1000).toISOString()); // 明日また表示
+      viewBrewList();
+    };
+  }
   $$('details.month', view()).forEach(d => d.addEventListener('toggle', () => {
     if (d.open) { openMonths.add(d.dataset.month); closedMonths.delete(d.dataset.month); }
     else { closedMonths.add(d.dataset.month); openMonths.delete(d.dataset.month); }
@@ -383,12 +503,13 @@ async function viewBrewDetail(id) {
   });
 }
 
-function recipeFieldsHTML(r, prefix = '', devices = DEVICES) {
+function recipeFieldsHTML(r, prefix = '', devices = DEVICES, withPhoto = false) {
   const p = prefix;
   return `
     <div class="field"><label for="${p}device">器具<span class="req">必須</span></label>
       ${comboHTML({ id: `${p}device`, name: 'device', value: deviceLabel(r.device), options: devices, display: deviceLabel, testid: 'recipe-equipment', placeholder: '例: V60 / オリガミ', required: true })}
       <div class="hint">「候補」から選ぶか、新しい器具名を入力できます。</div></div>
+    ${withPhoto ? '<div class="field" id="devicePhotoRow"></div><input type="file" id="devicePhotoFile" accept="image/*" hidden>' : ''}
     <div class="inline">
       <div class="field"><label for="${p}doseG">豆の量 (g)</label><input id="${p}doseG" data-testid="recipe-coffee-g" name="doseG" type="number" inputmode="decimal" step="0.1" min="0" value="${esc(r.doseG ?? '')}"></div>
       <div class="field"><label for="${p}waterMl">湯量 (ml)</label><input id="${p}waterMl" data-testid="recipe-water-ml" name="waterMl" type="number" inputmode="decimal" step="1" min="0" value="${esc(r.waterMl ?? '')}"></div>
@@ -698,16 +819,17 @@ async function viewBeanList() {
   view().innerHTML = (beans.length ? '<ul class="list">' + beans.map(b => {
     const d = daysBetween(b.roastDate, today);
     const hex = normalizeHex(b.colorHex);
-    return `<li data-testid="list-item"><a href="#/beans/${esc(b.id)}/edit"><div class="item bean-item">
+    return swipeItem('beans', b.id, `#/beans/${esc(b.id)}/edit`, `<div class="item bean-item">
       <span class="color-label ${hex ? '' : 'none'}" data-testid="bean-color-label" ${hex ? `style="background:${hex}" data-color="${hex}"` : ''}></span>
       <div class="bean-body">
         <div class="row1"><span>${esc([b.origin, b.process, b.roastLevel].filter(Boolean).join(' / '))}</span><span>${count.get(b.id) || 0}回</span></div>
         <div class="main">${esc(b.name)}</div>
         <div class="sub">${esc([b.roastDate ? `焙煎 ${fmtDate(b.roastDate)}${d != null && d >= 0 ? `（${d}日経過）` : ''}` : '', b.shop].filter(Boolean).join(' ・ '))}</div>
       </div>
-    </div></a></li>`;
+    </div>`);
   }).join('') + '</ul>' : '<div class="empty">まだ豆が登録されていません。<br>右下の「＋」から登録しましょう。</div>')
     + '<a class="fab" data-testid="add-button" href="#/beans/new" aria-label="豆を登録">＋</a>';
+  enableSwipe(view(), (kind, id) => deleteWithUndo('beans', id, '豆', viewBeanList));
 }
 
 const BEAN_TEXT_FIELDS = ['origin', 'processor', 'altitudeM', 'process', 'variety', 'roastLevel', 'roastDate', 'shop'];
@@ -929,21 +1051,25 @@ function openColorCamera(onPick, fileInput) {
 /* ---------------- レシピ ---------------- */
 async function viewRecipeList() {
   setHeader('レシピ'); setTab('recipes');
-  const [recipes, brews] = await Promise.all([db.all('recipes'), db.all('brews')]);
+  const [recipes, brews, photos] = await Promise.all([db.all('recipes'), db.all('brews'), devicePhotoMap()]);
   const count = new Map();
   for (const b of brews) count.set(b.recipeId, (count.get(b.recipeId) || 0) + 1);
   let html = '';
   for (const dev of deviceList(recipes)) {
     const rs = recipes.filter(r => r.device === dev).sort(byNameJa);
     if (!rs.length) continue;
-    html += `<h2>${esc(deviceLabel(dev))}</h2><ul class="list">` + rs.map(r => `<li data-testid="list-item"><a href="#/recipes/${esc(r.id)}"><div class="item">
-      <div class="row1"><span>${esc(recipeSummary(r))}</span><span>${count.get(r.id) || 0}回</span></div>
-      <div class="main">${esc(r.name)}</div>
-      ${r.steps && r.steps.length ? `<div class="sub">${r.steps.length}ステップ</div>` : ''}
-    </div></a></li>`).join('') + '</ul>';
+    html += `<h2>${esc(deviceLabel(dev))}</h2><ul class="list">` + rs.map(r => swipeItem('recipes', r.id, `#/recipes/${esc(r.id)}`, `<div class="item recipe-item">
+      ${deviceThumb(r.device, photos)}
+      <div class="recipe-body">
+        <div class="row1"><span>${esc(recipeSummary(r))}</span><span>${count.get(r.id) || 0}回</span></div>
+        <div class="main">${esc(r.name)}</div>
+        ${r.steps && r.steps.length ? `<div class="sub">${r.steps.length}ステップ</div>` : ''}
+      </div>
+    </div>`)).join('') + '</ul>';
   }
   view().innerHTML = (html || '<div class="empty">まだレシピが登録されていません。<br>右下の「＋」から登録しましょう。</div>')
     + '<a class="fab" data-testid="add-button" href="#/recipes/new" aria-label="レシピを登録">＋</a>';
+  enableSwipe(view(), (kind, id) => deleteWithUndo('recipes', id, 'レシピ', viewRecipeList));
 }
 
 async function viewRecipeDetail(id) {
@@ -952,8 +1078,10 @@ async function viewRecipeDetail(id) {
   if (!r) { setHeader('レシピ', '#/recipes'); view().innerHTML = '<div class="empty">レシピが見つかりません。</div>'; return; }
   setHeader('レシピ', '#/recipes');
   const brews = (await db.all('brews')).filter(b => b.recipeId === id).sort((a, b) => new Date(b.brewedAt) - new Date(a.brewedAt));
+  const photos = await devicePhotoMap();
   view().innerHTML = `
     <div class="card">
+      <div class="detail-thumb">${deviceThumb(r.device, photos)}</div>
       <div class="main"><strong>${esc(r.name)}</strong> <span class="badge">${esc(deviceLabel(r.device))}</span></div>
       <dl class="kv" style="margin-top:8px">
         <dt>豆の量</dt><dd>${r.doseG != null ? esc(r.doseG) + ' g' : '—'}</dd>
@@ -997,7 +1125,7 @@ async function viewRecipeForm(id, ret) {
 
   view().innerHTML = `<form id="recipeForm" novalidate>
     <div class="field"><label for="name">レシピ名<span class="req">必須</span></label><input id="name" data-testid="recipe-name" name="name" type="text" value="${esc(r.name)}" required placeholder="例: 4:6メソッド / スイッチ ハイブリッド"></div>
-    ${recipeFieldsHTML(r, '', devs)}
+    ${recipeFieldsHTML(r, '', devs, true)}
     ${id ? `
       <div class="notice small">「上書き保存」しても、過去の記録に残っているレシピ内容は変わりません（記録ごとに使った内容を保存しています）。</div>
       <div class="btn-row">
@@ -1011,6 +1139,42 @@ async function viewRecipeForm(id, ret) {
   const form = $('#recipeForm');
   trackDirty(form);
   bindCombos(form);
+
+  // 器具の写真（器具ごとに1枚。レシピ一覧のサムネイルに使う。保存はこの場ですぐ）
+  const photoRow = $('#devicePhotoRow'), photoFile = $('#devicePhotoFile');
+  const renderPhotoRow = async () => {
+    const dev = normalizeDevice(form.elements.device.value);
+    const photos = await devicePhotoMap();
+    const has = dev && photos.has(dev);
+    photoRow.innerHTML = `<span class="label">器具の写真</span>
+      <div class="device-photo">${deviceThumb(dev, photos)}
+        <div class="device-photo-btns">
+          <button type="button" class="btn" id="setPhoto" data-testid="device-photo-button" ${dev ? '' : 'disabled'}>${has ? '写真を変える' : '写真を設定'}</button>
+          ${has ? '<button type="button" class="btn" id="clearPhoto" data-testid="device-photo-clear">外す</button>' : ''}
+        </div>
+      </div>
+      <div class="hint">${dev ? `「${esc(deviceLabel(dev))}」のレシピすべてに表示されます。` : '器具を入力すると設定できます。'}写真はこのiPhoneの中にだけ保存します。</div>`;
+    const setBtn = $('#setPhoto', photoRow);
+    if (setBtn) setBtn.onclick = () => { photoFile.value = ''; photoFile.click(); };
+    const clr = $('#clearPhoto', photoRow);
+    if (clr) clr.onclick = async () => { await db.del('devices', dev); toast('写真を外しました'); renderPhotoRow(); };
+  };
+  photoFile.addEventListener('input', e => e.stopPropagation()); // 写真はその場で保存するので「未保存」扱いにしない
+  photoFile.addEventListener('change', async e => {
+    e.stopPropagation();
+    const f = photoFile.files && photoFile.files[0];
+    const dev = normalizeDevice(form.elements.device.value);
+    if (!f || !dev) return;
+    try {
+      const photo = await imageToThumb(f);
+      await db.put('devices', { id: dev, photo, updatedAt: nowISO() });
+      toast('写真を設定しました');
+      renderPhotoRow();
+    } catch (e) { toast(e.message); }
+  });
+  form.elements.device.addEventListener('change', renderPhotoRow);
+  form.elements.device.addEventListener('blur', renderPhotoRow);
+  renderPhotoRow();
   form.addEventListener('submit', async e => {
     e.preventDefault();
     const mode = (e.submitter && e.submitter.dataset.mode) || (id ? 'overwrite' : 'new');
@@ -1053,7 +1217,7 @@ function beanContent(b) {
   };
 }
 async function buildExport() {
-  const [beans, recipes, brews] = await Promise.all([db.all('beans'), db.all('recipes'), db.all('brews')]);
+  const [beans, recipes, brews, devices] = await Promise.all([db.all('beans'), db.all('recipes'), db.all('brews'), db.all('devices')]);
   const beanMap = new Map(beans.map(b => [b.id, b]));
   beans.sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
   recipes.sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
@@ -1063,10 +1227,12 @@ async function buildExport() {
     schemaVersion: SCHEMA_VERSION,
     appVersion: APP_VERSION,
     exportedAt: nowISO(),
-    description: 'コーヒー抽出記録。brews の各記録には、その時に使った豆(bean)とレシピ内容(recipe, 注湯ステップ含む)が含まれます。recipeModified=true は登録済みレシピから一部変更して抽出したことを示します。bean.colorHex はパッケージの色ラベル(#RRGGBB)、altitudeM は標高(m, 範囲の場合あり)です。',
-    counts: { beans: beans.length, recipes: recipes.length, brews: brews.length },
+    description: 'コーヒー抽出記録。brews の各記録には、その時に使った豆(bean)とレシピ内容(recipe, 注湯ステップ含む)が含まれます。recipeModified=true は登録済みレシピから一部変更して抽出したことを示します。bean.colorHex はパッケージの色ラベル(#RRGGBB)、altitudeM は標高(m, 範囲の場合あり)です。devices は器具の写真(サムネイル用の画像データ)で、分析には使いません。',
+    counts: { beans: beans.length, recipes: recipes.length, brews: brews.length, devices: devices.length },
     beans: beans.map(b => ({ id: b.id, name: b.name, ...beanContent(b), createdAt: b.createdAt, updatedAt: b.updatedAt })),
     recipes: recipes.map(r => ({ id: r.id, name: r.name, ...recipeContent(r), basedOnRecipeId: r.basedOnRecipeId || null, createdAt: r.createdAt, updatedAt: r.updatedAt })),
+    // 器具の写真（レシピ一覧のサムネイル用。分析には不要。photo は JPEG の data URL）
+    devices: devices.filter(d => d.photo).map(d => ({ device: d.id, photo: d.photo, updatedAt: d.updatedAt || '' })),
     brews: brews.map(b => {
       const bean = beanMap.get(b.beanId);
       const daysSinceRoast = bean ? daysBetween(bean.roastDate, b.brewedAt) : null;
@@ -1091,6 +1257,57 @@ async function buildExport() {
       };
     }),
   };
+}
+
+/** JSONを書き出す（共有シート → ファイルに保存）。保存できたら true */
+async function exportBackup() {
+  const data = await buildExport();
+  const text = JSON.stringify(data, null, 2);
+  const name = exportFileName();
+  const file = new File([text], name, { type: 'application/json' });
+  let done = false;
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: name });
+      done = true;
+    }
+  } catch (e) {
+    if (e && e.name === 'AbortError') { toast('書き出しをキャンセルしました'); return false; }
+    console.warn('share failed, fallback to download', e);
+  }
+  if (!done) {
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+  await db.setMeta('lastExportAt', nowISO());
+  await db.setMeta('backupSnoozeUntil', null);
+  toast(`✓ バックアップ完了（記録${data.counts.brews}件）`, 3500);
+  return true;
+}
+
+/* ---- 定期バックアップのお知らせ ---- */
+async function getBackupSchedule() { return (await db.getMeta('backupSchedule')) || 'monthly'; }
+/** 直近の「バックアップする日」（その日の0時）。monthly=月末日 / weekly=日曜 */
+function lastBackupDue(schedule, now = new Date()) {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (schedule === 'weekly') return new Date(today.getFullYear(), today.getMonth(), today.getDate() - today.getDay());
+  const lastOfThisMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+  if (today.getTime() === lastOfThisMonth.getTime()) return today;
+  return new Date(today.getFullYear(), today.getMonth(), 0); // 先月末
+}
+/** お知らせを出すべきか（記録が1件以上あり、直近の期日以降に書き出していない） */
+async function backupDue() {
+  const schedule = await getBackupSchedule();
+  if (schedule === 'off') return null;
+  const [last, snooze, brews] = await Promise.all([db.getMeta('lastExportAt'), db.getMeta('backupSnoozeUntil'), db.all('brews')]);
+  if (!brews.length) return null;
+  const due = lastBackupDue(schedule);
+  if (last && new Date(last) >= due) return null;
+  if (snooze && new Date(snooze) > new Date()) return null;
+  return { schedule, due };
 }
 
 /** 読み込みデータの検証・正規化。問題があれば Error を投げる */
@@ -1130,7 +1347,14 @@ function normalizeImport(data) {
       tasteComment: str(b.tasteComment), createdAt: str(b.createdAt) || nowISO(), updatedAt: str(b.updatedAt) || nowISO(),
     };
   });
-  return { beans, recipes, brews };
+  // schemaVersion 3 から: 器具の写真。無いファイル（v1/v2）では今の写真を残す
+  let devices = null;
+  if (Array.isArray(data.devices)) {
+    devices = data.devices
+      .filter(d => d && d.device && typeof d.photo === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(d.photo) && d.photo.length < 2000000)
+      .map(d => ({ id: normalizeDevice(d.device), photo: d.photo, updatedAt: str(d.updatedAt) }));
+  }
+  return { beans, recipes, brews, ...(devices ? { devices } : {}) };
 }
 
 function exportFileName() {
@@ -1145,6 +1369,7 @@ async function viewData() {
   try { if (navigator.storage && navigator.storage.persisted) persisted = await navigator.storage.persisted(); } catch (_) {}
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   const daysSince = lastExport ? Math.floor((Date.now() - new Date(lastExport)) / 86400000) : null;
+  const schedule = await getBackupSchedule();
   view().innerHTML = `
     <div class="card">
       <dl class="kv">
@@ -1159,7 +1384,12 @@ async function viewData() {
     <div class="card">
       <p class="small" style="margin-top:0">全データを1つのJSONファイルに書き出します。iCloud Drive の「Coffee Log Apps」フォルダなどに保存しておくと、機種変更時の復元や Claude での分析に使えます。</p>
       <button class="btn primary block" data-testid="export-button" id="exportBtn">JSONを書き出す</button>
-      <div class="hint">共有シートが開いたら「ファイルに保存」を選んでください。</div>
+      <div class="hint">共有シートが開いたら「ファイルに保存」を選んでください。一度 iCloud Drive の保存先を選ぶと、次回からその場所が最初に出ます。</div>
+      <div class="field" style="margin:14px 0 0"><label for="backupSchedule">定期バックアップのお知らせ</label>
+        <select id="backupSchedule" data-testid="backup-schedule">
+          ${[['monthly', '毎月末'], ['weekly', '毎週日曜'], ['off', 'お知らせしない']].map(([v, l]) => `<option value="${v}" ${schedule === v ? 'selected' : ''}>${l}</option>`).join('')}
+        </select>
+        <div class="hint">その日を過ぎて最初にアプリを開いたとき、記録画面の上にお知らせを出します。ボタン1つで保存できます。</div></div>
     </div>
 
     <h2>読み込み（復元）</h2>
@@ -1180,31 +1410,11 @@ async function viewData() {
   `;
 
   $('#updateBtn').addEventListener('click', checkForUpdate);
-  $('#exportBtn').addEventListener('click', async () => {
-    const data = await buildExport();
-    const text = JSON.stringify(data, null, 2);
-    const name = exportFileName();
-    const file = new File([text], name, { type: 'application/json' });
-    let done = false;
-    try {
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: name });
-        done = true;
-      }
-    } catch (e) {
-      if (e && e.name === 'AbortError') { toast('書き出しをキャンセルしました'); return; }
-      console.warn('share failed, fallback to download', e);
-    }
-    if (!done) {
-      const url = URL.createObjectURL(file);
-      const a = document.createElement('a');
-      a.href = url; a.download = name;
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-    }
-    await db.setMeta('lastExportAt', nowISO());
-    toast(`書き出しました（記録${data.counts.brews}件）`);
-    viewData();
+  $('#exportBtn').addEventListener('click', async () => { if (await exportBackup()) viewData(); });
+  $('#backupSchedule').addEventListener('change', async e => {
+    await db.setMeta('backupSchedule', e.target.value);
+    await db.setMeta('backupSnoozeUntil', null);
+    toast(e.target.value === 'off' ? 'お知らせをオフにしました' : 'お知らせの設定を保存しました');
   });
 
   const fileInput = $('#importFile');

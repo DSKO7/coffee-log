@@ -1,4 +1,4 @@
-# コーヒー抽出記録アプリ（v1.1.2）
+# コーヒー抽出記録アプリ（v1.2.0）
 
 仕様書「Apps Spec.md」v0.2 に基づく、iPhone の Chrome で使う自分専用の PWA です。
 ビルド不要・外部ライブラリなし（HTML / CSS / JavaScript のみ）。
@@ -37,16 +37,20 @@ Chrome で http://localhost:8000 を開く（`index.html` を直接ダブルク�
 - **レシピ**: 器具ごとの一覧・詳細・登録・上書き保存・別レシピとして保存。器具は自由入力＋「候補」（既定3種＋使ったことのある器具）。
 - **データ**: JSON書き出し（共有シート→「ファイルに保存」）・JSON読み込み（全置き換え。v1.0系で書き出したファイルも読める）。
 
+- **リスト共通**: 記録・豆・レシピのカードを右から左になぞると「削除」が出る。削除後5秒間は「元に戻す」可。記録で使用中の豆・レシピは削除不可。
+- **レシピのサムネイル**: レシピ編集画面の「器具の写真」で器具ごとに写真を設定（中央を正方形に切り抜き 192px の JPEG で端末内に保存）。未設定はアイコン。
+- **定期バックアップのお知らせ**: データ画面で 毎月末（既定）/ 毎週日曜 / しない。期日以降に書き出していなければ記録画面の上にお知らせ。iPhone の Web アプリは閉じている間に動けないため、完全自動ではなく1タップ保存。
+
 ## データの考え方
 - 記録には「その時に使ったレシピ内容（注湯ステップ含む）」をコピーして保存します。
   後でレシピを上書きしても、過去の記録の内容は変わりません。
 - 記録画面でレシピの数値などを変えると「変更あり」として記録されます。
   「別レシピとして保存する」にチェックすると、新しいレシピとしても登録されます（元のレシピは残る）。
 
-## 書き出しJSONの形式（schemaVersion 2）
+## 書き出しJSONの形式（schemaVersion 3）
 ```
 {
-  "format": "coffee-brew-log", "schemaVersion": 2, "appVersion": "1.1.2",
+  "format": "coffee-brew-log", "schemaVersion": 3, "appVersion": "1.2.0",
   "exportedAt": "2026-12-13T08:30:00+09:00",
   "counts": { "beans": n, "recipes": n, "brews": n },
   "beans":   [{ id, name, origin, processor, altitudeM, process, variety, roastLevel, roastDate, shop, colorHex, createdAt, updatedAt }],
@@ -60,7 +64,8 @@ Chrome で http://localhost:8000 を開く（`index.html` を直接ダブルク�
 - `device`: 既定の3器具は `"V60"` / `"V60 Neo Switch"` / `"AeroPress"`（「エアロプレス」等と入力しても既定値にそろえる）。それ以外は入力した名前。
 - `processor` 精製所 / `altitudeM` 標高(m, 文字列。"1800-2100" のような範囲も可) / `process` 精製方法 / `variety` 品種 / `colorHex` パッケージの色 `"#RRGGBB"`（未設定は ""）。
 - `yieldUnit` は `"ml"` または `"g"`。`brewTime` は "2:45" 形式、`brewTimeSec` は秒数。日時はタイムゾーン付きISO形式。
-- 互換性: schemaVersion 1（v1.0.x）のファイルも読み込める（新項目は空で補う）。端末内のデータは移行処理なしでそのまま使える。
+- `devices`（schemaVersion 3〜）: 器具の写真 `[{ device, photo(data URL), updatedAt }]`。分析には使わない。
+- 互換性: schemaVersion 1・2 のファイルも読み込める（新項目は空で補う。devices が無いファイルでは端末内の写真を残す）。端末内のデータは移行処理なしでそのまま使える。
 
 ## 更新を配布するとき
-`sw.js` の `CACHE` の版数（例 `coffee-log-v1.1.2`）と `app.js` の `APP_VERSION` を上げてください。
+`sw.js` の `CACHE` の版数（例 `coffee-log-v1.2.0`）と `app.js` の `APP_VERSION` を上げてください。
