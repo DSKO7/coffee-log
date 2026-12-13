@@ -1,0 +1,61 @@
+# コーヒー抽出記録アプリ（v1.0.1）
+
+仕様書「Apps Spec.md」v0.2 に基づく、iPhone の Chrome で使う自分専用の PWA です。
+ビルド不要・外部ライブラリなし（HTML / CSS / JavaScript のみ）。
+
+## ファイル構成
+
+| ファイル | 役割 |
+|---|---|
+| `index.html` | 画面の土台（ヘッダー・下部タブ） |
+| `app.js` | アプリ本体（画面・IndexedDB 保存・JSON書き出し/読み込み） |
+| `style.css` | 見た目 |
+| `sw.js` | Service Worker（オフライン起動用キャッシュ） |
+| `manifest.webmanifest` | ホーム画面追加用の設定（名前「抽出記録」・アイコン） |
+| `icons/` | アプリアイコン（192 / 512 / iPhone用 180） |
+
+## 起動方法
+
+### Mac で試す
+```
+cd "/Users/daisuke/Documents/Coffee Log Apps/app"
+python3 -m http.server 8000
+```
+Chrome で http://localhost:8000 を開く（`index.html` を直接ダブルクリックで開くとオフライン機能が動きません）。
+
+### iPhone で使う
+1. このフォルダを HTTPS のサイトに置く（例: GitHub Pages。公開場所は未決事項）。
+2. iPhone の Chrome でそのURLを開き、共有メニュー →「ホーム画面に追加」。
+3. 以後はホーム画面の「抽出記録」アイコンから開く（タブ版とはデータが別）。
+
+## 画面
+- **記録**: 一覧（器具で絞り込み）→ 詳細 → 編集・削除・「同じ条件で記録」。右下＋で新規。
+- **豆**: 一覧・登録・編集（記録で使用中の豆は削除不可）。
+- **レシピ**: 器具ごとの一覧・詳細・登録・上書き保存・別レシピとして保存。
+- **データ**: JSON書き出し（共有シート→「ファイルに保存」）・JSON読み込み（全置き換え）。
+
+## データの考え方
+- 記録には「その時に使ったレシピ内容（注湯ステップ含む）」をコピーして保存します。
+  後でレシピを上書きしても、過去の記録の内容は変わりません。
+- 記録画面でレシピの数値などを変えると「変更あり」として記録されます。
+  「別レシピとして保存する」にチェックすると、新しいレシピとしても登録されます（元のレシピは残る）。
+
+## 書き出しJSONの形式（schemaVersion 1）
+```
+{
+  "format": "coffee-brew-log", "schemaVersion": 1, "appVersion": "1.0.0",
+  "exportedAt": "2026-12-13T08:30:00+09:00",
+  "counts": { "beans": n, "recipes": n, "brews": n },
+  "beans":   [{ id, name, origin, roastLevel, roastDate, shop, createdAt, updatedAt }],
+  "recipes": [{ id, name, device, doseG, waterMl, waterTempC, grindSize, steps[], basedOnRecipeId, createdAt, updatedAt }],
+  "brews":   [{ id, brewedAt, beanId, beanName, bean{origin,roastLevel,roastDate,shop}, daysSinceRoast,
+                recipeId, recipeName, recipeModified, recipe{device,doseG,waterMl,waterTempC,grindSize,steps[]},
+                brewTimeSec, brewTime, yieldAmount, yieldUnit, tasteComment, createdAt, updatedAt }]
+}
+```
+- `device` は `"V60"` / `"V60 Neo Switch"` / `"AeroPress"`。
+- `yieldUnit` は `"ml"` または `"g"`。`brewTime` は "2:45" 形式、`brewTimeSec` は秒数。
+- 日時はタイムゾーン付きISO形式。
+
+## 更新を配布するとき
+`sw.js` の `CACHE` の版数（例 `coffee-log-v1.0.1`）と `app.js` の `APP_VERSION` を上げてください。
