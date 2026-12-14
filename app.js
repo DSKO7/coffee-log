@@ -1070,7 +1070,7 @@ function cardAltitude(v) {
   s = s.replace(/\s*(?:[~〜～\-–—]|to)\s*/gi, ' - ');
   return s.trim();
 }
-function cardProcess(v) { return v.trim(); } // カードの書き方のまま入れる（日本語への置き換えはしない）
+function cardProcess(v) { return v.trim().replace(/\.$/, ''); } // カードの書き方のまま入れる（日本語への置き換えはしない）
 function cardRoastLevel(v) {
   const low = v.toLowerCase();
   const map = [
@@ -1098,12 +1098,15 @@ function cardRoastDate(v) {
   return '';
 }
 function splitVarieties(v) {
-  return v.replace(/\.(?=\s|$)/g, ',').split(/\s*(?:[\/,、，&＋+;；]|\band\b|と)\s*/i).map(x => x.trim()).filter(Boolean);
+  // 行末の「.」は「,」の読み違いとして区切りにする（「Var. Typica」の途中の「.」は区切らない）
+  return v.replace(/\.(?=\s+[A-Z0-9])(?<=\d\.|[A-Z0-9]{2}\.)/g, ',').replace(/\.$/, '').split(/\s*(?:[\/,、，&＋+;；]|\band\b)\s*/i).map(x => x.trim()).filter(Boolean);
 }
 
 /** 値が次の行に続いているか。「,」「、」「and」で終わるとき。品種は「,」が「.」と読まれることがあるので「.」も続きとみなす */
-function cardContinues(key, val) {
-  return /(?:[,、/&]|\band)$/i.test(val) || (key === 'variety' && /\.$/.test(val));
+function cardContinues(key, val, next) {
+  if (/(?:[,、/&]|\band)$/i.test(val)) return true;
+  // 「SL-28, SL-34.」のように、すでに「,」で並べた品種の最後が「.」で、次の行が文章でないとき
+  return key === 'variety' && /\.$/.test(val) && /[,、]/.test(val) && !!next && !/[。ぁ-ん]/.test(next);
 }
 const CARD_HEADINGS = /^(coffee information|information|product information|商品情報|コーヒー豆の情報|tasting notes?)$/i;
 /** 文字を項目に振り分ける。戻り値 { fields: {key: value}, guessedName, unmatched: [行] } */
@@ -1124,7 +1127,7 @@ function parseCardText(text) {
     if (m.rest) {
       let val = m.rest;
       // 値が「,」「、」「and」で終わるときは次の行に続いている
-      while (cardContinues(m.key, val) && i + 1 < lines.length && !labels[i + 1]) { val += ' ' + lines[++i]; used.add(i); }
+      while (cardContinues(m.key, val, lines[i + 1]) && i + 1 < lines.length && !labels[i + 1]) { val += ' ' + lines[++i]; used.add(i); }
       put(m.key, val);
       continue;
     }
@@ -1134,7 +1137,7 @@ function parseCardText(text) {
     let k = 0;
     while (k < keys.length && j < lines.length && !labels[j]) {
       let val = lines[j]; used.add(j); j++;
-      while (cardContinues(keys[k], val) && j < lines.length && !labels[j]) { val += ' ' + lines[j]; used.add(j); j++; }
+      while (cardContinues(keys[k], val, lines[j]) && j < lines.length && !labels[j]) { val += ' ' + lines[j]; used.add(j); j++; }
       put(keys[k], val); k++;
     }
     i = j - 1;
