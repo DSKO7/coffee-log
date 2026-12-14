@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.4.1-trial';
+const APP_VERSION = '1.4.2-trial';
 /** 試作版（…/trial/ に置いたもの）は本番とデータを分ける */
 const IS_TRIAL = /\/trial\//.test(location.pathname);
 const EXPORT_FORMAT = 'coffee-brew-log';
@@ -1223,11 +1223,12 @@ function openCardImport(form) {
   ov.innerHTML = `<div class="sheet" role="dialog" aria-label="豆のカードから入力">
     <h2 style="margin-top:0">豆のカードから入力</h2>
     <ol class="small card-howto">
-      <li>下の欄を長押し（またはタップ）して「テキストをスキャン」を選ぶ</li>
-      <li>カードを写し、文字が囲まれたら「挿入」</li>
-      <li>「項目に振り分ける」を押す</li>
+      <li>カメラでカードを撮る</li>
+      <li>写真アプリでその写真を開き、文字を長押し →「すべてを選択」→「コピー」</li>
+      <li>このアプリに戻り、下の「貼り付けて振り分ける」を押す</li>
     </ol>
-    <p class="hint">写真アプリで写真の文字を選んでコピーし、ここに貼り付けても使えます。</p>
+    <button type="button" class="btn primary block" data-act="paste" data-testid="card-paste">📋 貼り付けて振り分ける</button>
+    <p class="hint">貼り付けがうまくいかないときは、下の欄を長押しして「ペースト」してから「項目に振り分ける」を押してください。</p>
     <textarea id="cardText" data-testid="card-text" rows="7" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="ここにカードの文字を入れます"></textarea>
     <div class="btn-row">
       <button type="button" class="btn" data-act="cancel" data-testid="card-cancel">閉じる</button>
@@ -1240,6 +1241,17 @@ function openCardImport(form) {
   currentCleanup = close;
   const ta = $('#cardText', ov), result = $('#cardResult', ov);
   $('[data-act=cancel]', ov).onclick = close;
+  $('[data-act=paste]', ov).onclick = async () => {
+    try {
+      const t = await navigator.clipboard.readText();
+      if (!t || !t.trim()) { toast('コピーした文字がありません。写真の文字をコピーしてから押してください'); return; }
+      ta.value = t;
+      $('[data-act=parse]', ov).click();
+    } catch (_) {
+      ta.focus();
+      toast('欄を長押しして「ペースト」してから「項目に振り分ける」を押してください', 4000);
+    }
+  };
   $('[data-act=parse]', ov).onclick = () => {
     const { fields, guessedName, unmatched } = parseCardText(ta.value);
     const rows = [];
@@ -1281,7 +1293,6 @@ function openCardImport(form) {
       toast(n ? `${n}項目を入力しました。内容を確かめて保存してください` : '入力した項目はありません');
     };
   };
-  setTimeout(() => ta.focus(), 50);
 }
 
 /* ---------------- カメラで色を取る ---------------- */
