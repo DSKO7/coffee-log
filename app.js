@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 /** 試作版（…/trial/ に置いたもの）は本番とデータを分ける */
 const IS_TRIAL = /\/trial\//.test(location.pathname);
 const EXPORT_FORMAT = 'coffee-brew-log';
@@ -1098,9 +1098,13 @@ function cardRoastDate(v) {
   return '';
 }
 function splitVarieties(v) {
-  return v.split(/\s*(?:[\/,、，&＋+;；]|\band\b|と)\s*/i).map(x => x.trim()).filter(Boolean);
+  return v.replace(/\.(?=\s|$)/g, ',').split(/\s*(?:[\/,、，&＋+;；]|\band\b|と)\s*/i).map(x => x.trim()).filter(Boolean);
 }
 
+/** 値が次の行に続いているか。「,」「、」「and」で終わるとき。品種は「,」が「.」と読まれることがあるので「.」も続きとみなす */
+function cardContinues(key, val) {
+  return /(?:[,、/&]|\band)$/i.test(val) || (key === 'variety' && /\.$/.test(val));
+}
 const CARD_HEADINGS = /^(coffee information|information|product information|商品情報|コーヒー豆の情報|tasting notes?)$/i;
 /** 文字を項目に振り分ける。戻り値 { fields: {key: value}, guessedName, unmatched: [行] } */
 function parseCardText(text) {
@@ -1120,7 +1124,7 @@ function parseCardText(text) {
     if (m.rest) {
       let val = m.rest;
       // 値が「,」「、」「and」で終わるときは次の行に続いている
-      while (/(?:[,、/&]|\band)$/i.test(val) && i + 1 < lines.length && !labels[i + 1]) { val += ' ' + lines[++i]; used.add(i); }
+      while (cardContinues(m.key, val) && i + 1 < lines.length && !labels[i + 1]) { val += ' ' + lines[++i]; used.add(i); }
       put(m.key, val);
       continue;
     }
@@ -1130,7 +1134,7 @@ function parseCardText(text) {
     let k = 0;
     while (k < keys.length && j < lines.length && !labels[j]) {
       let val = lines[j]; used.add(j); j++;
-      while (/(?:[,、/&]|\band)$/i.test(val) && j < lines.length && !labels[j]) { val += ' ' + lines[j]; used.add(j); j++; }
+      while (cardContinues(keys[k], val) && j < lines.length && !labels[j]) { val += ' ' + lines[j]; used.add(j); j++; }
       put(keys[k], val); k++;
     }
     i = j - 1;
