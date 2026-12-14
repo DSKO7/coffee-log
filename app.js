@@ -1010,6 +1010,7 @@ async function viewBeanForm(id, ret) {
 const CARD_LABELS = [
   ['name', ['銘柄', '商品名', 'コーヒー名', '豆の名前', 'name', 'coffee name', 'product']],
   ['origin', ['生産国', '生産地', '原産国', '原産地', '産地', '国名', '国', 'country', 'origin']],
+  ['location', ['location', '所在地']],
   ['region', ['地域', '地区', 'エリア', '州', '県', 'region', 'area', 'state', 'province', 'zone', 'district']],
   ['producer', ['生産者', '農園主', 'producer', 'producers', 'farmer', 'grower', 'owner']],
   ['farm', ['農園名', '農園', '農場', 'farm', 'estate', 'finca', 'hacienda', 'fazenda']],
@@ -1019,8 +1020,10 @@ const CARD_LABELS = [
   ['variety', ['品種', 'variety', 'varietal', 'varieties', 'varietals', 'cultivar', 'cultivars']],
   ['roastLevel', ['焙煎度合い', '焙煎度', 'ロースト', 'roast level', 'roast']],
   ['roastDate', ['焙煎日', 'roast date', 'roasted on', 'roasted']],
+  ['roaster', ['焙煎所', '焙煎者', '焙煎', 'roaster', 'roastery', 'roasted by']],
+  ['ignore', ['規格', 'グレード', 'grade', 'acidity', '酸味', 'tasting notes', 'flavor', 'sweetness', 'body']],
 ];
-const CARD_FIELD_NAMES = { name: '銘柄', origin: '生産地', producer: '生産者', farm: '農園', processor: '精製所', altitude: '標高 (m)', process: '精製方法', variety: '品種', roastLevel: '焙煎度', roastDate: '焙煎日' };
+const CARD_FIELD_NAMES = { shop: '購入店（焙煎所）', name: '銘柄', origin: '生産地', producer: '生産者', farm: '農園', processor: '精製所', altitude: '標高 (m)', process: '精製方法', variety: '品種', roastLevel: '焙煎度', roastDate: '焙煎日' };
 const CARD_LABEL_LIST = CARD_LABELS.flatMap(([key, ls]) => ls.map(l => ({ key, label: l })))
   .sort((a, b) => b.label.length - a.label.length);
 const LEADING_MARK = /^[\s・•●○◆◇■□▶▷►>*\-–—|]+/;
@@ -1028,7 +1031,8 @@ const isAsciiWord = c => /[a-z0-9]/i.test(c || '');
 
 /** 行の先頭が見出しなら { key, rest } を返す */
 function matchCardLabel(line) {
-  const t = line.replace(LEADING_MARK, '');
+  // 「農　園」「標　高」のように字の間を空けた見出しも拾う
+  const t = line.replace(LEADING_MARK, '').replace(/^([一-龥]{1,3})((?:\s+[一-龥]){1,3})(?=\s|$)/, (m0, a, b) => a + b.replace(/\s+/g, ''));
   const low = t.toLowerCase();
   for (const { key, label } of CARD_LABEL_LIST) {
     if (!low.startsWith(label)) continue;
@@ -1100,33 +1104,79 @@ function splitVarieties(v) {
   return v.split(/\s*(?:[\/,、，&＋+;；]|\band\b|と)\s*/i).map(x => x.trim()).filter(Boolean);
 }
 
+const CARD_HEADINGS = /^(coffee information|information|product information|商品情報|コーヒー豆の情報|tasting notes?)$/i;
 /** 文字を項目に振り分ける。戻り値 { fields: {key: value}, guessedName, unmatched: [行] } */
 function parseCardText(text) {
   const lines = String(text || '').normalize('NFKC').split(/\r?\n/).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
   const raw = {}; const unmatched = []; let guessedName = '';
+  const put = (key, val) => {
+    if (!val || key === 'ignore') return;
+    if (key === 'variety') raw.variety = [...(raw.variety || []), ...splitVarieties(val)];
+    else if (!raw[key]) raw[key] = val;
+  };
+  const labels = lines.map(l => matchCardLabel(l));
+  const used = new Set();
   for (let i = 0; i < lines.length; i++) {
-    const m = matchCardLabel(lines[i]);
-    if (!m) { unmatched.push(lines[i]); continue; }
-    let val = m.rest;
-    // 見出しだけの行は、次の行（見出しでなければ）を値にする
-    if (!val && i + 1 < lines.length && !matchCardLabel(lines[i + 1])) val = lines[++i];
-    if (!val) continue;
-    if (m.key === 'variety') raw.variety = [...(raw.variety || []), ...splitVarieties(val)];
-    else if (!raw[m.key]) raw[m.key] = val;
+    const m = labels[i];
+    if (!m) continue;
+    used.add(i);
+    if (m.rest) {
+      let val = m.rest;
+      // 値が「,」「、」「and」で終わるときは次の行に続いている
+      while (/(?:[,、/&]|\band)$/i.test(val) && i + 1 < lines.length && !labels[i + 1]) { val += ' ' + lines[++i]; used.add(i); }
+      put(m.key, val);
+      continue;
+    }
+    // 見出しだけの行: 見出しが続けて並ぶ（表を列ごとに読んだ）ときは、続く同じ数の行を順に値にする
+    let j = i; const keys = [];
+    while (j < lines.length && labels[j] && !labels[j].rest) { keys.push(labels[j].key); used.add(j); j++; }
+    let k = 0;
+    while (k < keys.length && j < lines.length && !labels[j]) {
+      let val = lines[j]; used.add(j); j++;
+      while (/(?:[,、/&]|\band)$/i.test(val) && j < lines.length && !labels[j]) { val += ' ' + lines[j]; used.add(j); j++; }
+      put(keys[k], val); k++;
+    }
+    i = j - 1;
   }
+  lines.forEach((l, i) => { if (!used.has(i)) unmatched.push(l); });
+
   const f = {};
   if (raw.name) f.name = raw.name;
-  if (raw.origin || raw.region) f.origin = [raw.origin, raw.region].filter(Boolean).join(' / ');
+  // LOCATION「Gedeb, Yirgachefe / 2,100m」のように標高が同じ行にあるとき
+  if (raw.location) {
+    const am = raw.location.match(/^(.*?)[\s/,]*((?:\d[\d,.]*\s*(?:[~〜\-–—]|to)\s*)?\d[\d,.]*\s*(?:m|masl|meters?)\.?)\s*$/i);
+    if (am) { raw.location = am[1].trim(); if (!raw.altitude) raw.altitude = am[2]; }
+  }
+  const place = [raw.origin, raw.region, raw.location].filter(Boolean);
+  if (place.length) f.origin = place.join(' / ');
   if (raw.producer) f.producer = raw.producer;
   if (raw.farm) f.farm = raw.farm;
   if (raw.processor) f.processor = raw.processor;
   if (raw.altitude) f.altitude = cardAltitude(raw.altitude);
   if (raw.process) f.process = cardProcess(raw.process);
   if (raw.variety && raw.variety.length) f.variety = [...new Set(raw.variety)];
-  if (raw.roastLevel) f.roastLevel = cardRoastLevel(raw.roastLevel);
+  // 焙煎度は「LIGHT ■■□□ DARK」のような目盛りだと読めないので使わない
+  if (raw.roastLevel && !(/light|浅/i.test(raw.roastLevel) && /dark|深/i.test(raw.roastLevel))) {
+    const lv = cardRoastLevel(raw.roastLevel);
+    if (ROAST_LEVELS.includes(lv)) f.roastLevel = lv;
+  }
+  if (!f.roastLevel) { // 説明文の頭が「浅煎り。」のようなとき
+    const lm = unmatched.map(l => l.match(/^(浅煎り|中浅煎り|中煎り|中深煎り|深煎り)/)).find(Boolean);
+    if (lm) f.roastLevel = lm[1];
+  }
   if (raw.roastDate) { const d = cardRoastDate(raw.roastDate); if (d) f.roastDate = d; }
-  // 銘柄の見出しが無いときは、カードの最初の行（見出しや「:」の無い行）を候補にする
-  if (!f.name && Object.keys(f).length && lines[0] === unmatched[0] && !/[:]/.test(unmatched[0])) guessedName = unmatched[0];
+  if (raw.roaster) f.shop = raw.roaster;
+  // 銘柄の見出しが無いときは、見出しでも文章でもない最初の短い行を候補にする。
+  // 英大文字の見出し行が続くとき（「TEMBO TEMBO」「TANZANIA」）はつなげる
+  if (!f.name && Object.keys(f).length) {
+    const isCand = l => l && !CARD_HEADINGS.test(l) && !/[:。、]/.test(l) && l.length <= 40 && !/^(https?:|www\.|[\w.-]+\.(com|jp|net))/i.test(l);
+    const idx = lines.findIndex((l, i) => !used.has(i) && isCand(l));
+    if (idx >= 0) {
+      guessedName = lines[idx];
+      const caps = l => /^[A-Z0-9 &'.\-]+$/.test(l);
+      for (let n = idx + 1; caps(guessedName) && n < lines.length && !used.has(n) && caps(lines[n]) && isCand(lines[n]); n++) guessedName += ' ' + lines[n];
+    }
+  }
   return { fields: f, guessedName, unmatched };
 }
 
@@ -1188,7 +1238,7 @@ function openCardImport(form) {
   $('[data-act=parse]', ov).onclick = () => {
     const { fields, guessedName, unmatched } = parseCardText(ta.value);
     const rows = [];
-    const order = ['name', 'origin', 'producer', 'farm', 'processor', 'altitude', 'process', 'variety', 'roastLevel', 'roastDate'];
+    const order = ['name', 'shop', 'origin', 'producer', 'farm', 'processor', 'altitude', 'process', 'variety', 'roastLevel', 'roastDate'];
     for (const key of order) {
       let value = fields[key], guessed = false;
       if (key === 'name' && !value && guessedName) { value = guessedName; guessed = true; }
