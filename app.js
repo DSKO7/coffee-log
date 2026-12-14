@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 const EXPORT_FORMAT = 'coffee-brew-log';
 const SCHEMA_VERSION = 4; // v1.3.0: 豆に producer / farm、品種は varieties[]（複数）、記録に extractionYieldPct / tdsPct。 v1.2.0: 器具の写真 devices[] を追加。 v1.1.0: 豆に processor / altitudeM / process / variety / colorHex を追加。器具は自由入力
 const DEVICES = ['V60', 'V60 Neo Switch', 'AeroPress'];
@@ -733,7 +733,9 @@ async function viewBrewForm(id, fromId, useDraft = false) {
     refreshModified();
   }
   form.elements.recipeId.addEventListener('change', () => fillRecipe(baseRecipe()));
-  $('#recipeFields').addEventListener('input', refreshModified);
+  // 日本語の変換中は画面を変えない（変換が確定してから判定）
+  $('#recipeFields').addEventListener('input', e => { if (!e.isComposing) refreshModified(); });
+  $('#recipeFields').addEventListener('compositionend', refreshModified);
   $('#recipeFields').addEventListener('change', refreshModified);
   saveAsNew.addEventListener('change', refreshModified);
   $('#resetRecipe').addEventListener('click', () => fillRecipe(baseRecipe()));
@@ -897,7 +899,7 @@ async function viewBeanForm(id, ret) {
   };
 
   view().innerHTML = `<form id="beanForm" novalidate>
-    <div class="field"><label for="name">銘柄<span class="req">必須</span></label><input id="name" data-testid="bean-name" name="name" type="text" value="${esc(bean.name)}" required placeholder="例: エチオピア イルガチェフェ"></div>
+    <div class="field"><label for="brand">銘柄<span class="req">必須</span></label><input id="brand" data-testid="bean-name" name="brand" type="text" value="${esc(bean.name)}" required placeholder="例: エチオピア イルガチェフェ"></div>
     <div class="field"><label for="origin">生産地</label>${comboHTML({ id: 'origin', name: 'origin', value: bean.origin, options: hist('origin'), testid: 'bean-origin', placeholder: '例: エチオピア' })}</div>
     <div class="field"><label for="producer">生産者</label><input id="producer" data-testid="bean-producer" name="producer" type="text" value="${esc(bean.producer)}" placeholder="例: アベル・ドゥバ"></div>
     <div class="field"><label for="farm">農園</label><input id="farm" data-testid="bean-farm" name="farm" type="text" value="${esc(bean.farm)}" placeholder="例: ハマショ農園"></div>
@@ -965,8 +967,8 @@ async function viewBeanForm(id, ret) {
   form.addEventListener('submit', async e => {
     e.preventDefault();
     const errors = [];
-    const name = form.elements.name.value.trim();
-    if (!name) errors.push(['name', '銘柄を入力してください']);
+    const name = form.elements.brand.value.trim();
+    if (!name) errors.push(['brand', '銘柄を入力してください']);
     const rawHex = hexInput.value.trim();
     const colorHex = normalizeHex(rawHex);
     if (rawHex && !colorHex) errors.push(['colorHex', '色コードは #00FFFF のように # と16進数6桁で入力してください']);
@@ -1184,7 +1186,7 @@ async function viewRecipeForm(id, ret) {
   const devs = deviceList(allRecipes, await db.all('brews'));
 
   view().innerHTML = `<form id="recipeForm" novalidate>
-    <div class="field"><label for="name">レシピ名<span class="req">必須</span></label><input id="name" data-testid="recipe-name" name="name" type="text" value="${esc(r.name)}" required placeholder="例: 4:6メソッド / スイッチ ハイブリッド"></div>
+    <div class="field"><label for="recipeLabel">レシピ名<span class="req">必須</span></label><input id="recipeLabel" data-testid="recipe-name" name="recipeLabel" type="text" value="${esc(r.name)}" required placeholder="例: 4:6メソッド / スイッチ ハイブリッド"></div>
     ${recipeFieldsHTML(r, '', devs, true)}
     ${id ? `
       <div class="notice small">「上書き保存」しても、過去の記録に残っているレシピ内容は変わりません（記録ごとに使った内容を保存しています）。</div>
@@ -1239,11 +1241,11 @@ async function viewRecipeForm(id, ret) {
     e.preventDefault();
     const mode = (e.submitter && e.submitter.dataset.mode) || (id ? 'overwrite' : 'new');
     const errors = [];
-    let name = form.elements.name.value.trim();
-    if (!name) errors.push(['name', 'レシピ名を入力してください']);
+    let name = form.elements.recipeLabel.value.trim();
+    if (!name) errors.push(['recipeLabel', 'レシピ名を入力してください']);
     const content = readRecipeFields(form, errors);
     if (mode === 'copy' && name === r.name) name = r.name + '（コピー）';
-    if (name && allRecipes.some(x => x.name === name && (mode !== 'overwrite' || x.id !== id))) errors.push(['name', '同じ名前のレシピがあります。別の名前にしてください']);
+    if (name && allRecipes.some(x => x.name === name && (mode !== 'overwrite' || x.id !== id))) errors.push(['recipeLabel', '同じ名前のレシピがあります。別の名前にしてください']);
     showErrors(form, errors);
     if (errors.length) return;
     const now = nowISO();
@@ -1554,6 +1556,18 @@ async function checkForUpdate() {
   location.reload();
 }
 
+/** v1.3.1: iPhone の「連絡先を自動入力」バーが出ると、日本語の変換候補がその場所に出ず変換できなくなる。
+ *  文字入力欄すべてで自動入力を切る（画面を描くたびに新しい欄にも付ける） */
+function disableAutofill(root) {
+  $$('input:not([type]), input[type="text"], input[type="search"], textarea', root).forEach(el => {
+    if (el.getAttribute('autocomplete') !== 'off') el.setAttribute('autocomplete', 'off');
+  });
+}
+function preventContactAutofill() {
+  const v = view();
+  disableAutofill(v);
+  new MutationObserver(() => disableAutofill(v)).observe(v, { childList: true, subtree: true });
+}
 /** v1.3.0: 豆の品種を単一の variety から配列 varieties へ移す（中身はそのまま） */
 async function migrateVarieties() {
   for (const b of await db.all('beans')) {
@@ -1573,6 +1587,7 @@ async function start() {
   }
   try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (_) {}
   try { await migrateVarieties(); } catch (_) {}
+  preventContactAutofill();
   if (!location.hash) history.replaceState(null, '', '#/brews');
   lastHash = location.hash;
   router();
