@@ -4,7 +4,7 @@
  * 更新を配布するときは CACHE の版数を上げる。 */
 // 試作版（/trial/）は本番と別のキャッシュ名にして、互いに消し合わないようにする
 const PREFIX = /\/trial\//.test(self.location.pathname) ? 'coffee-log-trial-' : 'coffee-log-v';
-const CACHE = PREFIX + '1.4.0';
+const CACHE = PREFIX + '1.4.1';
 const ASSETS = [
   './',
   './index.html',
@@ -37,6 +37,8 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  // 本番の SW は試作版（/trial/）を扱わない
+  if (PREFIX === 'coffee-log-v' && /\/trial\//.test(new URL(req.url).pathname)) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
     const network = fetch(req, { cache: 'no-cache' }).then(res => {

@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.4.0-trial';
+const APP_VERSION = '1.4.1-trial';
 /** 試作版（…/trial/ に置いたもの）は本番とデータを分ける */
 const IS_TRIAL = /\/trial\//.test(location.pathname);
 const EXPORT_FORMAT = 'coffee-brew-log';
@@ -1026,6 +1026,7 @@ const CARD_LABELS = [
 const CARD_FIELD_NAMES = { shop: '購入店（焙煎所）', name: '銘柄', origin: '生産地', producer: '生産者', farm: '農園', processor: '精製所', altitude: '標高 (m)', process: '精製方法', variety: '品種', roastLevel: '焙煎度', roastDate: '焙煎日' };
 const CARD_LABEL_LIST = CARD_LABELS.flatMap(([key, ls]) => ls.map(l => ({ key, label: l })))
   .sort((a, b) => b.label.length - a.label.length);
+const STRICT_LABELS = new Set(['finca', 'hacienda', 'fazenda', 'estate']);
 const LEADING_MARK = /^[\s・•●○◆◇■□▶▷►>*\-–—|]+/;
 const isAsciiWord = c => /[a-z0-9]/i.test(c || '');
 
@@ -1042,6 +1043,10 @@ function matchCardLabel(line) {
     let rest = t.slice(label.length);
     // 英語ラベルは区切り（: や空白）が必要。「Process Washed」も可
     if (ascii && rest && !/^[\s:=|/／()（）\-–—]/.test(rest)) continue;
+    // 見出しの直後がひらがななら文章（例:「焙煎したての…」「標高の高い…」）
+    if (!ascii && /^[ぁ-ん]/.test(rest)) continue;
+    // 銘柄に使われやすい語（Finca El Paraiso など）は「:」が続くときだけ見出しにする
+    if (STRICT_LABELS.has(label) && !/^\s*:/.test(rest)) continue;
     // 漢字ラベルの直後に別の漢字が続くとき（例:「国内」）は見出しと見なさない
     if (!ascii && /^[一-龥]/.test(rest) && label.length <= 2) continue;
     rest = stripCardSeparators(rest);
