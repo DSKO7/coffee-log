@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.4.3-trial';
+const APP_VERSION = '1.4.0';
 /** 試作版（…/trial/ に置いたもの）は本番とデータを分ける */
 const IS_TRIAL = /\/trial\//.test(location.pathname);
 const EXPORT_FORMAT = 'coffee-brew-log';
