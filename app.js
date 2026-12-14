@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.4.2-trial';
+const APP_VERSION = '1.4.3-trial';
 /** 試作版（…/trial/ に置いたもの）は本番とデータを分ける */
 const IS_TRIAL = /\/trial\//.test(location.pathname);
 const EXPORT_FORMAT = 'coffee-brew-log';
@@ -13,7 +13,7 @@ const SCHEMA_VERSION = 4; // v1.3.0: 豆に producer / farm、品種は varietie
 const DEVICES = ['V60', 'V60 Neo Switch', 'AeroPress'];
 const DEVICE_LABEL = { 'V60': 'V60', 'V60 Neo Switch': 'V60 Neo スイッチ', 'AeroPress': 'エアロプレス' };
 const ROAST_LEVELS = ['浅煎り', '中浅煎り', '中煎り', '中深煎り', '深煎り'];
-const PROCESS_DEFAULTS = ['ウォッシュト', 'ナチュラル', 'ハニー', 'アナエロビック'];
+const PROCESS_DEFAULTS = ['Washed', 'Natural', 'Honey', 'Anaerobic'];
 /** 器具の表示名（既定の3器具は日本語名、それ以外は入力したまま） */
 function deviceLabel(d) { return DEVICE_LABEL[d] || d || ''; }
 /** 入力された器具名を保存用の値に（既定の3器具の表示名・英語名は既定の値にそろえる） */
@@ -908,7 +908,7 @@ async function viewBeanForm(id, ret) {
     <div class="field"><label for="farm">農園</label><input id="farm" data-testid="bean-farm" name="farm" type="text" value="${esc(bean.farm)}" placeholder="例: ハマショ農園"></div>
     <div class="field"><label for="processor">精製所</label><input id="processor" data-testid="bean-processor" name="processor" type="text" value="${esc(bean.processor)}" placeholder="例: コンガ ウォッシングステーション"></div>
     <div class="field"><label for="altitudeM">標高 (m)</label><input id="altitudeM" data-testid="bean-altitude" name="altitudeM" type="text" value="${esc(bean.altitudeM)}" placeholder="例: 1950 / 1700 - 1800"></div>
-    <div class="field"><label for="process">精製方法</label>${comboHTML({ id: 'process', name: 'process', value: bean.process, options: hist('process', PROCESS_DEFAULTS), testid: 'bean-process', placeholder: '例: ウォッシュト' })}</div>
+    <div class="field"><label for="process">精製方法</label>${comboHTML({ id: 'process', name: 'process', value: bean.process, options: hist('process', PROCESS_DEFAULTS), testid: 'bean-process', placeholder: '例: Washed' })}</div>
     <div class="field"><label for="variety">品種</label>
       <div id="varietyList">${varieties.map(varietyRow).join('')}</div>
       <button type="button" class="btn add-row" id="addVariety" data-testid="add-variety-button" aria-label="品種を追加">＋</button></div>
@@ -1070,15 +1070,7 @@ function cardAltitude(v) {
   s = s.replace(/\s*(?:[~〜～\-–—]|to)\s*/gi, ' - ');
   return s.trim();
 }
-function cardProcess(v) {
-  if (/[ぁ-んァ-ヶ一-龥]/.test(v)) return v; // 日本語はそのまま
-  const low = v.toLowerCase().trim();
-  if (/anaerobic/.test(low)) return 'アナエロビック' + (/natural/.test(low) ? '（ナチュラル）' : /washed/.test(low) ? '（ウォッシュト）' : '');
-  if (/^(fully\s+)?washed$/.test(low)) return 'ウォッシュト';
-  if (/^(natural|dry[\s-]*process(ed)?|sun[\s-]*dried)$/.test(low)) return 'ナチュラル';
-  if (/^honey$/.test(low)) return 'ハニー';
-  return v;
-}
+function cardProcess(v) { return v.trim(); } // カードの書き方のまま入れる（日本語への置き換えはしない）
 function cardRoastLevel(v) {
   const low = v.toLowerCase();
   const map = [
