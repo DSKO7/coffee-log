@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.3.2';
 const EXPORT_FORMAT = 'coffee-brew-log';
 const SCHEMA_VERSION = 4; // v1.3.0: 豆に producer / farm、品種は varieties[]（複数）、記録に extractionYieldPct / tdsPct。 v1.2.0: 器具の写真 devices[] を追加。 v1.1.0: 豆に processor / altitudeM / process / variety / colorHex を追加。器具は自由入力
 const DEVICES = ['V60', 'V60 Neo Switch', 'AeroPress'];
@@ -904,7 +904,7 @@ async function viewBeanForm(id, ret) {
     <div class="field"><label for="producer">生産者</label><input id="producer" data-testid="bean-producer" name="producer" type="text" value="${esc(bean.producer)}" placeholder="例: アベル・ドゥバ"></div>
     <div class="field"><label for="farm">農園</label><input id="farm" data-testid="bean-farm" name="farm" type="text" value="${esc(bean.farm)}" placeholder="例: ハマショ農園"></div>
     <div class="field"><label for="processor">精製所</label><input id="processor" data-testid="bean-processor" name="processor" type="text" value="${esc(bean.processor)}" placeholder="例: コンガ ウォッシングステーション"></div>
-    <div class="field"><label for="altitudeM">標高 (m)</label><input id="altitudeM" data-testid="bean-altitude" name="altitudeM" type="text" inputmode="numeric" value="${esc(bean.altitudeM)}" placeholder="例: 1950 / 1800-2100"></div>
+    <div class="field"><label for="altitudeM">標高 (m)</label><input id="altitudeM" data-testid="bean-altitude" name="altitudeM" type="text" value="${esc(bean.altitudeM)}" placeholder="例: 1950 / 1700 - 1800"></div>
     <div class="field"><label for="process">精製方法</label>${comboHTML({ id: 'process', name: 'process', value: bean.process, options: hist('process', PROCESS_DEFAULTS), testid: 'bean-process', placeholder: '例: ウォッシュト' })}</div>
     <div class="field"><label for="variety">品種</label>
       <div id="varietyList">${varieties.map(varietyRow).join('')}</div>
