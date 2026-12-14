@@ -221,3 +221,7 @@ li.swipe .swipe-del svg { width: 22px; height: 22px; }
 /* v1.2.3: iPhone で16px未満の欄はタップ時に拡大されるため */
 input[type="color"] { font-size: 16px; }
 .topbar { cursor: pointer; }
+
+/* v1.3.0: 品種の複数入力 */
+.variety-row + .variety-row { margin-top: 8px; }
+.btn.add-row { margin-top: 8px; min-width: 44px; min-height: 44px; padding: 0 16px; font-size: 20px; font-weight: 700; color: var(--brown); }

@@ -47,25 +47,26 @@ Chrome で http://localhost:8000 を開く（`index.html` を直接ダブルク�
 - 記録画面でレシピの数値などを変えると「変更あり」として記録されます。
   「別レシピとして保存する」にチェックすると、新しいレシピとしても登録されます（元のレシピは残る）。
 
-## 書き出しJSONの形式（schemaVersion 3）
+## 書き出しJSONの形式（schemaVersion 4）
 ```
 {
-  "format": "coffee-brew-log", "schemaVersion": 3, "appVersion": "1.2.3",
+  "format": "coffee-brew-log", "schemaVersion": 4, "appVersion": "1.3.0",
   "exportedAt": "2026-12-13T08:30:00+09:00",
   "counts": { "beans": n, "recipes": n, "brews": n },
-  "beans":   [{ id, name, origin, processor, altitudeM, process, variety, roastLevel, roastDate, shop, colorHex, createdAt, updatedAt }],
+  "beans":   [{ id, name, origin, producer, farm, processor, altitudeM, process, varieties[], roastLevel, roastDate, shop, colorHex, createdAt, updatedAt }],
   "recipes": [{ id, name, device, doseG, waterMl, waterTempC, grindSize, steps[], basedOnRecipeId, createdAt, updatedAt }],
   "brews":   [{ id, brewedAt, beanId, beanName,
-                bean{origin,processor,altitudeM,process,variety,roastLevel,roastDate,shop,colorHex}, daysSinceRoast,
+                bean{origin,producer,farm,processor,altitudeM,process,varieties,roastLevel,roastDate,shop,colorHex}, daysSinceRoast,
                 recipeId, recipeName, recipeModified, recipe{device,doseG,waterMl,waterTempC,grindSize,steps[]},
-                brewTimeSec, brewTime, yieldAmount, yieldUnit, tasteComment, createdAt, updatedAt }]
+                brewTimeSec, brewTime, yieldAmount, yieldUnit, extractionYieldPct, tdsPct, tasteComment, createdAt, updatedAt }]
 }
 ```
 - `device`: 既定の3器具は `"V60"` / `"V60 Neo Switch"` / `"AeroPress"`（「エアロプレス」等と入力しても既定値にそろえる）。それ以外は入力した名前。
-- `processor` 精製所 / `altitudeM` 標高(m, 文字列。"1800-2100" のような範囲も可) / `process` 精製方法 / `variety` 品種 / `colorHex` パッケージの色 `"#RRGGBB"`（未設定は ""）。
+- `processor` 精製所 / `altitudeM` 標高(m, 文字列。"1800-2100" のような範囲も可) / `process` 精製方法 / `varieties` 品種（文字列の配列。schemaVersion 3 までは単一の `variety`。読み込み時に配列へ変換）/ `producer` 生産者 / `farm` 農園 / `origin` 生産地 / `colorHex` パッケージの色 `"#RRGGBB"`（未設定は ""）。
 - `yieldUnit` は `"ml"` または `"g"`。`brewTime` は "2:45" 形式、`brewTimeSec` は秒数。日時はタイムゾーン付きISO形式。
+- `extractionYieldPct` 抽出収率 EXT(%)、`tdsPct` TDS(%)（v1.3.0〜。未入力は null）。
 - `devices`（schemaVersion 3〜）: 器具の写真 `[{ device, photo(data URL), updatedAt }]`。分析には使わない。
-- 互換性: schemaVersion 1・2 のファイルも読み込める（新項目は空で補う。devices が無いファイルでは端末内の写真を残す）。端末内のデータは移行処理なしでそのまま使える。
+- 互換性: schemaVersion 1〜3 のファイルも読み込める（新項目は空で補う。単一の variety は varieties 配列へ。devices が無いファイルでは端末内の写真を残す）。端末内の豆の品種は起動時に配列へ移す（v1.3.0）。
 
 ## 更新を配布するとき
 `sw.js` の `CACHE` の版数（例 `coffee-log-v1.2.3`）と `app.js` の `APP_VERSION` を上げてください。

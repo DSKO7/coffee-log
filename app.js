@@ -5,9 +5,9 @@
  */
 'use strict';
 
-const APP_VERSION = '1.2.3';
+const APP_VERSION = '1.3.0';
 const EXPORT_FORMAT = 'coffee-brew-log';
-const SCHEMA_VERSION = 3; // v1.2.0: 器具の写真 devices[] を追加。 v1.1.0: 豆に processor / altitudeM / process / variety / colorHex を追加。器具は自由入力
+const SCHEMA_VERSION = 4; // v1.3.0: 豆に producer / farm、品種は varieties[]（複数）、記録に extractionYieldPct / tdsPct。 v1.2.0: 器具の写真 devices[] を追加。 v1.1.0: 豆に processor / altitudeM / process / variety / colorHex を追加。器具は自由入力
 const DEVICES = ['V60', 'V60 Neo Switch', 'AeroPress'];
 const DEVICE_LABEL = { 'V60': 'V60', 'V60 Neo Switch': 'V60 Neo スイッチ', 'AeroPress': 'エアロプレス' };
 const ROAST_LEVELS = ['浅煎り', '中浅煎り', '中煎り', '中深煎り', '深煎り'];
@@ -220,6 +220,13 @@ function historyValues(items, key, defaults = []) {
   for (const v of [...sorted.map(x => (x[key] || '').trim()), ...defaults]) if (v && !out.includes(v)) out.push(v);
   return out;
 }
+/** 豆の品種（配列）。v1.2 以前の単一の variety にも対応 */
+function beanVarieties(b) {
+  if (!b) return [];
+  if (Array.isArray(b.varieties)) return b.varieties.map(v => String(v ?? '').trim()).filter(Boolean);
+  return b.variety ? [String(b.variety).trim()].filter(Boolean) : [];
+}
+function pctText(v) { return v != null && !isNaN(v) ? `${v}%` : ''; }
 function colorChip(hex, testid = 'bean-color-chip') {
   const h = normalizeHex(hex);
   return h ? `<span class="color-dot" data-testid="${testid}" style="background:${h}" title="${h}"></span>` : '';
@@ -438,7 +445,7 @@ async function viewBrewList() {
       return swipeItem('brews', b.id, `#/brews/${esc(b.id)}`, `<div class="item">
         <div class="row1"><span>${esc(fmtDateTime(b.brewedAt))}</span>${dev ? `<span class="badge">${esc(dev)}</span>` : ''}</div>
         <div class="main">${bean ? colorChip(bean.colorHex) : ''}${esc(beanName)}</div>
-        <div class="sub">${esc(b.recipeName || '')}${b.recipeModified ? '（変更あり）' : ''}${b.brewTimeSec != null ? ` ・ ${esc(fmtDuration(b.brewTimeSec))}` : ''}${b.yieldAmount != null ? ` ・ ${esc(b.yieldAmount)}${esc(b.yieldUnit || 'ml')}` : ''}</div>
+        <div class="sub">${esc(b.recipeName || '')}${b.recipeModified ? '（変更あり）' : ''}${b.brewTimeSec != null ? ` ・ ${esc(fmtDuration(b.brewTimeSec))}` : ''}${b.yieldAmount != null ? ` ・ ${esc(b.yieldAmount)}${esc(b.yieldUnit || 'ml')}` : ''}${b.extractionYieldPct != null ? ` ・ EXT ${esc(pctText(b.extractionYieldPct))}` : ''}${b.tdsPct != null ? ` ・ TDS ${esc(pctText(b.tdsPct))}` : ''}</div>
         ${b.tasteComment ? `<div class="comment">${esc(b.tasteComment)}</div>` : ''}
       </div>`);
     };
@@ -488,6 +495,8 @@ async function viewBrewDetail(id) {
         <dt>豆</dt><dd>${bean ? colorChip(bean.colorHex) : ''}${esc(bean ? bean.name : (b.beanName || '(削除された豆)'))}${bean ? `<div class="small muted">${esc([bean.origin, bean.process, bean.roastLevel, bean.roastDate ? '焙煎 ' + fmtDate(bean.roastDate) : '', days != null && days >= 0 ? `焙煎から${days}日` : ''].filter(Boolean).join(' / '))}</div>` : ''}</dd>
         <dt>抽出時間</dt><dd>${b.brewTimeSec != null ? esc(fmtDuration(b.brewTimeSec)) : '<span class="muted">—</span>'}</dd>
         <dt>抽出量</dt><dd>${b.yieldAmount != null ? esc(b.yieldAmount + ' ' + (b.yieldUnit || 'ml')) : '<span class="muted">—</span>'}</dd>
+        <dt>EXT</dt><dd data-testid="brew-detail-ext">${b.extractionYieldPct != null ? esc(pctText(b.extractionYieldPct)) : '<span class="muted">—</span>'}</dd>
+        <dt>TDS</dt><dd data-testid="brew-detail-tds">${b.tdsPct != null ? esc(pctText(b.tdsPct)) : '<span class="muted">—</span>'}</dd>
       </dl>
     </div>
     <h2>味のコメント</h2>
@@ -619,6 +628,8 @@ async function viewBrewForm(id, fromId, useDraft = false) {
       brewTimeSec: fromId && base ? base.brewTimeSec : null,
       yieldAmount: fromId && base ? base.yieldAmount : null,
       yieldUnit: (base && base.yieldUnit) || 'ml',
+      extractionYieldPct: null,
+      tdsPct: null,
       tasteComment: '',
     };
   }
@@ -676,6 +687,14 @@ async function viewBrewForm(id, fromId, useDraft = false) {
       <div class="field"><label for="yieldAmount">抽出量</label>
         <div class="inline"><input id="yieldAmount" data-testid="brew-yield" name="yieldAmount" type="number" inputmode="decimal" min="0" step="1" value="${esc(brew.yieldAmount ?? '')}">
         <select name="yieldUnit" data-testid="brew-yield-unit" class="narrow" aria-label="抽出量の単位"><option value="ml" ${brew.yieldUnit !== 'g' ? 'selected' : ''}>ml</option><option value="g" ${brew.yieldUnit === 'g' ? 'selected' : ''}>g</option></select></div></div>
+    </div>
+    <div class="inline">
+      <div class="field"><label for="extractionYieldPct">EXT (%)</label>
+        <input id="extractionYieldPct" data-testid="brew-ext" name="extractionYieldPct" type="text" inputmode="decimal" placeholder="例 20.5" value="${esc(brew.extractionYieldPct ?? '')}">
+        <div class="hint">Extraction（収率）</div></div>
+      <div class="field"><label for="tdsPct">TDS (%)</label>
+        <input id="tdsPct" data-testid="brew-tds" name="tdsPct" type="text" inputmode="decimal" placeholder="例 1.35" value="${esc(brew.tdsPct ?? '')}">
+        <div class="hint">Total Dissolved Solids</div></div>
     </div>
     <div class="field"><label for="tasteComment">味のコメント</label>
       <textarea id="tasteComment" data-testid="brew-taste" name="tasteComment" rows="5" placeholder="酸味・甘さ・苦味・濃さ、次に試したいことなど">${esc(brew.tasteComment || '')}</textarea></div>
@@ -756,7 +775,7 @@ async function viewBrewForm(id, fromId, useDraft = false) {
     if (form.elements.recipeId.value === f.recipeId) {
       for (const k of ['device', 'doseG', 'waterMl', 'waterTempC', 'grindSize', 'steps']) setVal(k, f[k]);
     } else fillRecipe(baseRecipe());
-    for (const k of ['brewedAt', 'beanId', 'brewTime', 'yieldAmount', 'yieldUnit', 'tasteComment', 'saveAsNew', 'newRecipeName']) setVal(k, f[k]);
+    for (const k of ['brewedAt', 'beanId', 'brewTime', 'yieldAmount', 'yieldUnit', 'extractionYieldPct', 'tdsPct', 'tasteComment', 'saveAsNew', 'newRecipeName']) setVal(k, f[k]);
     if (preRecipeId && recipeById.has(preRecipeId)) { form.elements.recipeId.value = preRecipeId; fillRecipe(recipeById.get(preRecipeId)); }
     if (preBeanId && beans.some(b => b.id === preBeanId)) form.elements.beanId.value = preBeanId;
     dirty = true;
@@ -779,6 +798,11 @@ async function viewBrewForm(id, fromId, useDraft = false) {
     if (bt !== null && (isNaN(bt) || bt <= 0 || bt > 24 * 3600)) errors.push(['brewTime', '抽出時間は「330」や「3:30」のように入力してください']);
     const ya = numOrNull(form.elements.yieldAmount.value);
     if (ya !== null && (isNaN(ya) || ya <= 0 || ya > 5000)) errors.push(['yieldAmount', '抽出量は0より大きく5000以下の数値で入力してください（未入力も可）']);
+    const pctField = v => { v = v.trim(); return /^[%％]$/.test(v) ? NaN : numOrNull(v.replace(/[%％]$/, '').trim()); }; // 「%」だけは誤り
+    const ext = pctField(form.elements.extractionYieldPct.value);
+    if (ext !== null && (isNaN(ext) || ext <= 0 || ext > 100)) errors.push(['extractionYieldPct', 'EXTは0より大きく100以下の数値（%）で入力してください（未入力も可）']);
+    const tds = pctField(form.elements.tdsPct.value);
+    if (tds !== null && (isNaN(tds) || tds <= 0 || tds > 30)) errors.push(['tdsPct', 'TDSは0より大きく30以下の数値（%）で入力してください（未入力も可）']);
     const wantNew = saveAsNew.checked && !modBox.hidden;
     const newName = form.elements.newRecipeName.value.trim();
     if (wantNew && !newName) errors.push(['newRecipeName', '新しいレシピ名を入力してください']);
@@ -808,6 +832,8 @@ async function viewBrewForm(id, fromId, useDraft = false) {
       brewTimeSec: bt,
       yieldAmount: ya,
       yieldUnit: form.elements.yieldUnit.value === 'g' ? 'g' : 'ml',
+      extractionYieldPct: ext,
+      tdsPct: tds,
       tasteComment: form.elements.tasteComment.value.trim(),
       createdAt: brew.createdAt || now,
       updatedAt: now,
@@ -842,11 +868,11 @@ async function viewBeanList() {
   enableSwipe(view(), (kind, id) => deleteWithUndo('beans', id, '豆', viewBeanList));
 }
 
-const BEAN_TEXT_FIELDS = ['origin', 'processor', 'altitudeM', 'process', 'variety', 'roastLevel', 'roastDate', 'shop'];
+const BEAN_TEXT_FIELDS = ['origin', 'producer', 'farm', 'processor', 'altitudeM', 'process', 'roastLevel', 'roastDate', 'shop']; // 品種は varieties[] で別扱い
 
 async function viewBeanForm(id, ret) {
   setTab('beans');
-  let bean = { name: '', origin: '', processor: '', altitudeM: '', process: '', variety: '', roastLevel: '', roastDate: '', shop: '', colorHex: '' };
+  let bean = { name: '', origin: '', producer: '', farm: '', processor: '', altitudeM: '', process: '', varieties: [], roastLevel: '', roastDate: '', shop: '', colorHex: '' };
   let usedCount = 0;
   const allBeans = await db.all('beans');
   if (id) {
@@ -858,14 +884,29 @@ async function viewBeanForm(id, ret) {
   } else setHeader('豆を登録', ret === 'brew' ? brewReturnHash() : '#/beans');
   const hist = (key, defaults) => historyValues(allBeans, key, defaults);
   const hex = normalizeHex(bean.colorHex);
+  // 品種の候補は全行共通（各豆の品種をまとめた入力履歴）
+  const varietyOptions = [];
+  for (const b of allBeans.slice().sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')))
+    for (const v of beanVarieties(b)) if (!varietyOptions.includes(v)) varietyOptions.push(v);
+  const varieties = beanVarieties(bean);
+  if (!varieties.length) varieties.push('');
+  let varietySeq = 0;
+  const varietyRow = v => {
+    const n = varietySeq++;
+    return `<div class="variety-row" data-testid="bean-variety-row">${comboHTML({ id: n ? `variety_${n}` : 'variety', name: 'variety', value: v, options: varietyOptions, testid: n ? `bean-variety-${n + 1}` : 'bean-variety', placeholder: n ? '例: ブルボン' : '例: ゲイシャ / 74110' })}</div>`;
+  };
 
   view().innerHTML = `<form id="beanForm" novalidate>
     <div class="field"><label for="name">銘柄<span class="req">必須</span></label><input id="name" data-testid="bean-name" name="name" type="text" value="${esc(bean.name)}" required placeholder="例: エチオピア イルガチェフェ"></div>
-    <div class="field"><label for="origin">産地</label>${comboHTML({ id: 'origin', name: 'origin', value: bean.origin, options: hist('origin'), testid: 'bean-origin', placeholder: '例: エチオピア' })}</div>
+    <div class="field"><label for="origin">生産地</label>${comboHTML({ id: 'origin', name: 'origin', value: bean.origin, options: hist('origin'), testid: 'bean-origin', placeholder: '例: エチオピア' })}</div>
+    <div class="field"><label for="producer">生産者</label><input id="producer" data-testid="bean-producer" name="producer" type="text" value="${esc(bean.producer)}" placeholder="例: アベル・ドゥバ"></div>
+    <div class="field"><label for="farm">農園</label><input id="farm" data-testid="bean-farm" name="farm" type="text" value="${esc(bean.farm)}" placeholder="例: ハマショ農園"></div>
     <div class="field"><label for="processor">精製所</label><input id="processor" data-testid="bean-processor" name="processor" type="text" value="${esc(bean.processor)}" placeholder="例: コンガ ウォッシングステーション"></div>
     <div class="field"><label for="altitudeM">標高 (m)</label><input id="altitudeM" data-testid="bean-altitude" name="altitudeM" type="text" inputmode="numeric" value="${esc(bean.altitudeM)}" placeholder="例: 1950 / 1800-2100"></div>
     <div class="field"><label for="process">精製方法</label>${comboHTML({ id: 'process', name: 'process', value: bean.process, options: hist('process', PROCESS_DEFAULTS), testid: 'bean-process', placeholder: '例: ウォッシュト' })}</div>
-    <div class="field"><label for="variety">品種</label>${comboHTML({ id: 'variety', name: 'variety', value: bean.variety, options: hist('variety'), testid: 'bean-variety', placeholder: '例: ゲイシャ / 74110' })}</div>
+    <div class="field"><label for="variety">品種</label>
+      <div id="varietyList">${varieties.map(varietyRow).join('')}</div>
+      <button type="button" class="btn add-row" id="addVariety" data-testid="add-variety-button" aria-label="品種を追加">＋</button></div>
     <div class="field"><label for="roastLevel">焙煎度</label>
       <select id="roastLevel" data-testid="bean-roast-level" name="roastLevel"><option value="">—</option>
       ${ROAST_LEVELS.map(l => `<option ${bean.roastLevel === l ? 'selected' : ''}>${esc(l)}</option>`).join('')}
@@ -894,6 +935,13 @@ async function viewBeanForm(id, ret) {
   const form = $('#beanForm');
   trackDirty(form);
   bindCombos(form);
+  $('#addVariety').addEventListener('click', () => {
+    const list = $('#varietyList');
+    list.insertAdjacentHTML('beforeend', varietyRow(''));
+    const row = list.lastElementChild;
+    bindCombos(row);
+    $('input', row).focus();
+  });
 
   // 色: カラーピッカー・色コード入力・カメラを連動
   const picker = $('#colorPicker'), hexInput = $('#colorHex');
@@ -927,6 +975,8 @@ async function viewBeanForm(id, ret) {
     const now = nowISO();
     const rec = { id: bean.id || uid(), name, colorHex, createdAt: bean.createdAt || now, updatedAt: now };
     for (const k of BEAN_TEXT_FIELDS) rec[k] = form.elements[k].value.trim();
+    rec.varieties = [];
+    for (const el of $$('input[name="variety"]', form)) { const v = el.value.trim(); if (v && !rec.varieties.includes(v)) rec.varieties.push(v); }
     await db.put('beans', rec);
     if (id) { // 記録側の豆名も更新
       const brews = (await db.all('brews')).filter(x => x.beanId === id && x.beanName !== name);
@@ -1222,7 +1272,7 @@ async function viewRecipeForm(id, ret) {
 /** 豆の属性（書き出し用。v1.0 のデータには無い項目は空文字） */
 function beanContent(b) {
   return {
-    origin: b.origin || '', processor: b.processor || '', altitudeM: b.altitudeM || '', process: b.process || '', variety: b.variety || '',
+    origin: b.origin || '', producer: b.producer || '', farm: b.farm || '', processor: b.processor || '', altitudeM: b.altitudeM || '', process: b.process || '', varieties: beanVarieties(b),
     roastLevel: b.roastLevel || '', roastDate: b.roastDate || '', shop: b.shop || '', colorHex: normalizeHex(b.colorHex),
   };
 }
@@ -1237,7 +1287,7 @@ async function buildExport() {
     schemaVersion: SCHEMA_VERSION,
     appVersion: APP_VERSION,
     exportedAt: nowISO(),
-    description: 'コーヒー抽出記録。brews の各記録には、その時に使った豆(bean)とレシピ内容(recipe, 注湯ステップ含む)が含まれます。recipeModified=true は登録済みレシピから一部変更して抽出したことを示します。bean.colorHex はパッケージの色ラベル(#RRGGBB)、altitudeM は標高(m, 範囲の場合あり)です。devices は器具の写真(サムネイル用の画像データ)で、分析には使いません。',
+    description: 'コーヒー抽出記録。brews の各記録には、その時に使った豆(bean)とレシピ内容(recipe, 注湯ステップ含む)が含まれます。recipeModified=true は登録済みレシピから一部変更して抽出したことを示します。bean.colorHex はパッケージの色ラベル(#RRGGBB)、altitudeM は標高(m, 範囲の場合あり)、origin は生産地、producer は生産者、farm は農園、varieties は品種(複数可)です。extractionYieldPct は抽出収率EXT(%)、tdsPct は TDS(%) です。devices は器具の写真(サムネイル用の画像データ)で、分析には使いません。',
     counts: { beans: beans.length, recipes: recipes.length, brews: brews.length, devices: devices.length },
     beans: beans.map(b => ({ id: b.id, name: b.name, ...beanContent(b), createdAt: b.createdAt, updatedAt: b.updatedAt })),
     recipes: recipes.map(r => ({ id: r.id, name: r.name, ...recipeContent(r), basedOnRecipeId: r.basedOnRecipeId || null, createdAt: r.createdAt, updatedAt: r.updatedAt })),
@@ -1261,6 +1311,8 @@ async function buildExport() {
         brewTime: b.brewTimeSec != null ? fmtDuration(b.brewTimeSec) : '',
         yieldAmount: b.yieldAmount ?? null,
         yieldUnit: b.yieldUnit || 'ml',
+        extractionYieldPct: b.extractionYieldPct ?? null,
+        tdsPct: b.tdsPct ?? null,
         tasteComment: b.tasteComment || '',
         createdAt: b.createdAt,
         updatedAt: b.updatedAt,
@@ -1341,6 +1393,7 @@ function normalizeImport(data) {
   for (const k of STORES) if (!Array.isArray(data[k])) throw new Error(`${k} のデータがありません`);
   const str = v => (v == null ? '' : String(v));
   const num = v => (v == null || v === '' || !isFinite(Number(v)) ? null : Number(v));
+  const pctIn = (v, max) => { const n = num(v); return n != null && n > 0 && n <= max ? n : null; }; // 範囲外は未入力扱い
   const seen = new Set();
   const checkId = (x, kind, i) => {
     if (!x || typeof x !== 'object' || !x.id) throw new Error(`${kind} の${i + 1}件目にIDがありません`);
@@ -1350,9 +1403,10 @@ function normalizeImport(data) {
   };
   const beans = data.beans.map((b, i) => {
     checkId(b, 'beans', i);
-    // schemaVersion 1 には processor / altitudeM / process / variety / colorHex が無い → 空で補う
+    // 古い版に無い項目は空で補う（v1: processor など無し、v1〜3: 品種は単一の variety、producer / farm 無し）
+    const varieties = [...new Set(Array.isArray(b.varieties) ? b.varieties.map(str).map(v => v.trim()).filter(Boolean) : (str(b.variety).trim() ? [str(b.variety).trim()] : []))];
     return {
-      id: str(b.id), name: str(b.name) || '(名称なし)', origin: str(b.origin), processor: str(b.processor), altitudeM: str(b.altitudeM), process: str(b.process), variety: str(b.variety),
+      id: str(b.id), name: str(b.name) || '(名称なし)', origin: str(b.origin), producer: str(b.producer), farm: str(b.farm), processor: str(b.processor), altitudeM: str(b.altitudeM), process: str(b.process), varieties,
       roastLevel: str(b.roastLevel), roastDate: str(b.roastDate), shop: str(b.shop), colorHex: normalizeHex(b.colorHex), createdAt: str(b.createdAt) || nowISO(), updatedAt: str(b.updatedAt) || nowISO(),
     };
   });
@@ -1367,6 +1421,7 @@ function normalizeImport(data) {
     return {
       id: str(b.id), brewedAt: str(b.brewedAt), beanId: str(b.beanId), beanName: str(b.beanName), recipeId: str(b.recipeId), recipeName: str(b.recipeName),
       recipe: rc(b.recipe), recipeModified: !!b.recipeModified, brewTimeSec: num(b.brewTimeSec), yieldAmount: num(b.yieldAmount), yieldUnit: b.yieldUnit === 'g' ? 'g' : 'ml',
+      extractionYieldPct: pctIn(b.extractionYieldPct, 100), tdsPct: pctIn(b.tdsPct, 30),
       tasteComment: str(b.tasteComment), createdAt: str(b.createdAt) || nowISO(), updatedAt: str(b.updatedAt) || nowISO(),
     };
   });
@@ -1499,6 +1554,15 @@ async function checkForUpdate() {
   location.reload();
 }
 
+/** v1.3.0: 豆の品種を単一の variety から配列 varieties へ移す（中身はそのまま） */
+async function migrateVarieties() {
+  for (const b of await db.all('beans')) {
+    if (Array.isArray(b.varieties) && !('variety' in b)) continue;
+    const rec = { ...b, varieties: beanVarieties(b) };
+    delete rec.variety;
+    await db.put('beans', rec);
+  }
+}
 /* ---------------- 起動 ---------------- */
 async function start() {
   try {
@@ -1508,6 +1572,7 @@ async function start() {
     return;
   }
   try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (_) {}
+  try { await migrateVarieties(); } catch (_) {}
   if (!location.hash) history.replaceState(null, '', '#/brews');
   lastHash = location.hash;
   router();
