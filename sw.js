@@ -2,7 +2,9 @@
  * - オンライン時は常にネットワークから最新を取得し（HTTPキャッシュも通さない）、取得できたらキャッシュを更新する。
  * - オフライン時だけキャッシュを使う。
  * 更新を配布するときは CACHE の版数を上げる。 */
-const CACHE = 'coffee-log-v1.3.2';
+// 試作版（/trial/）は本番と別のキャッシュ名にして、互いに消し合わないようにする
+const PREFIX = /\/trial\//.test(self.location.pathname) ? 'coffee-log-trial-' : 'coffee-log-v';
+const CACHE = PREFIX + '1.4.0';
 const ASSETS = [
   './',
   './index.html',
@@ -26,7 +28,7 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k !== CACHE && k.startsWith(PREFIX) && !(PREFIX === 'coffee-log-v' && k.startsWith('coffee-log-trial-'))).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });

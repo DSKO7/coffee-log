@@ -225,3 +225,15 @@ input[type="color"] { font-size: 16px; }
 /* v1.3.0: 品種の複数入力 */
 .variety-row + .variety-row { margin-top: 8px; }
 .btn.add-row { margin-top: 8px; min-width: 44px; min-height: 44px; padding: 0 16px; font-size: 20px; font-weight: 700; color: var(--brown); }
+
+/* v1.4.0 試作: 豆のカードから入力 */
+.card-import-btn { margin-bottom: 14px; }
+.trial-badge { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); background: #e0a526; color: #3b2414; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+.sheet-overlay { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; justify-content: center; }
+.sheet { background: var(--bg); width: 100%; max-width: 640px; max-height: 92vh; max-height: 92dvh; overflow-y: auto; border-radius: 16px 16px 0 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); }
+.sheet textarea { width: 100%; font-size: 16px; }
+.card-howto { padding-left: 1.4em; margin: 6px 0; }
+.card-fields { list-style: none; padding: 0; margin: 0; }
+.card-fields li { border-bottom: 1px solid rgba(0,0,0,.08); padding: 8px 0; }
+.card-fields .checkline { display: flex; gap: 10px; align-items: flex-start; min-height: 44px; }
+.card-fields input[type=checkbox] { width: 22px; height: 22px; margin-top: 4px; flex: none; }
