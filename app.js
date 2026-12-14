@@ -5,13 +5,15 @@
  */
 'use strict';
 
-const APP_VERSION = '1.3.2';
+const APP_VERSION = '1.4.0';
+/** 試作版（…/trial/ に置いたもの）は本番とデータを分ける */
+const IS_TRIAL = /\/trial\//.test(location.pathname);
 const EXPORT_FORMAT = 'coffee-brew-log';
 const SCHEMA_VERSION = 4; // v1.3.0: 豆に producer / farm、品種は varieties[]（複数）、記録に extractionYieldPct / tdsPct。 v1.2.0: 器具の写真 devices[] を追加。 v1.1.0: 豆に processor / altitudeM / process / variety / colorHex を追加。器具は自由入力
 const DEVICES = ['V60', 'V60 Neo Switch', 'AeroPress'];
 const DEVICE_LABEL = { 'V60': 'V60', 'V60 Neo Switch': 'V60 Neo スイッチ', 'AeroPress': 'エアロプレス' };
 const ROAST_LEVELS = ['浅煎り', '中浅煎り', '中煎り', '中深煎り', '深煎り'];
-const PROCESS_DEFAULTS = ['ウォッシュト', 'ナチュラル', 'ハニー', 'アナエロビック'];
+const PROCESS_DEFAULTS = ['Washed', 'Natural', 'Honey', 'Anaerobic'];
 /** 器具の表示名（既定の3器具は日本語名、それ以外は入力したまま） */
 function deviceLabel(d) { return DEVICE_LABEL[d] || d || ''; }
 /** 入力された器具名を保存用の値に（既定の3器具の表示名・英語名は既定の値にそろえる） */
@@ -38,7 +40,7 @@ function normalizeHex(v) {
 }
 
 /* ---------------- IndexedDB ---------------- */
-const DB_NAME = 'coffee-brew-log';
+const DB_NAME = IS_TRIAL ? 'coffee-brew-log-trial' : 'coffee-brew-log';
 const DB_VERSION = 2; // v2: devices（器具の写真）
 const STORES = ['beans', 'recipes', 'brews'];
 let dbPromise = null;
@@ -572,7 +574,7 @@ function showErrors(form, errors) {
 }
 
 /* 記録入力中に豆・レシピの登録へ移るときの一時保存（BUG-4） */
-const DRAFT_KEY = 'brewFormDraft';
+const DRAFT_KEY = IS_TRIAL ? 'brewFormDraft-trial' : 'brewFormDraft';
 function readDraft() { try { return JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null'); } catch (_) { return null; } }
 /** 豆・レシピ登録画面から記録画面へ戻る先（一時保存があれば、その入力を復元する） */
 function brewReturnHash() {
@@ -899,13 +901,14 @@ async function viewBeanForm(id, ret) {
   };
 
   view().innerHTML = `<form id="beanForm" novalidate>
+    <button type="button" class="btn block card-import-btn" id="cardBtn" data-testid="card-import-button">📇 豆のカードから入力</button>
     <div class="field"><label for="brand">銘柄<span class="req">必須</span></label><input id="brand" data-testid="bean-name" name="brand" type="text" value="${esc(bean.name)}" required placeholder="例: エチオピア イルガチェフェ"></div>
     <div class="field"><label for="origin">生産地</label>${comboHTML({ id: 'origin', name: 'origin', value: bean.origin, options: hist('origin'), testid: 'bean-origin', placeholder: '例: エチオピア' })}</div>
     <div class="field"><label for="producer">生産者</label><input id="producer" data-testid="bean-producer" name="producer" type="text" value="${esc(bean.producer)}" placeholder="例: アベル・ドゥバ"></div>
     <div class="field"><label for="farm">農園</label><input id="farm" data-testid="bean-farm" name="farm" type="text" value="${esc(bean.farm)}" placeholder="例: ハマショ農園"></div>
     <div class="field"><label for="processor">精製所</label><input id="processor" data-testid="bean-processor" name="processor" type="text" value="${esc(bean.processor)}" placeholder="例: コンガ ウォッシングステーション"></div>
     <div class="field"><label for="altitudeM">標高 (m)</label><input id="altitudeM" data-testid="bean-altitude" name="altitudeM" type="text" value="${esc(bean.altitudeM)}" placeholder="例: 1950 / 1700 - 1800"></div>
-    <div class="field"><label for="process">精製方法</label>${comboHTML({ id: 'process', name: 'process', value: bean.process, options: hist('process', PROCESS_DEFAULTS), testid: 'bean-process', placeholder: '例: ウォッシュト' })}</div>
+    <div class="field"><label for="process">精製方法</label>${comboHTML({ id: 'process', name: 'process', value: bean.process, options: hist('process', PROCESS_DEFAULTS), testid: 'bean-process', placeholder: '例: Washed' })}</div>
     <div class="field"><label for="variety">品種</label>
       <div id="varietyList">${varieties.map(varietyRow).join('')}</div>
       <button type="button" class="btn add-row" id="addVariety" data-testid="add-variety-button" aria-label="品種を追加">＋</button></div>
@@ -937,6 +940,7 @@ async function viewBeanForm(id, ret) {
   const form = $('#beanForm');
   trackDirty(form);
   bindCombos(form);
+  $('#cardBtn').addEventListener('click', () => openCardImport(form));
   $('#addVariety').addEventListener('click', () => {
     const list = $('#varietyList');
     list.insertAdjacentHTML('beforeend', varietyRow(''));
@@ -998,6 +1002,289 @@ async function viewBeanForm(id, ret) {
       go('#/beans', { replace: true });
     });
   }
+}
+
+/* ---------------- 豆のカードから入力（試作） ---------------- */
+/* iPhone の「テキストをスキャン」や写真の文字コピーで得た文字を、豆の項目に振り分ける。
+ * 見出し（ラベル）が日本語・英語のどちらでも拾う。見出しが無い行は使わない（銘柄だけ1行目を候補にする）。 */
+const CARD_LABELS = [
+  ['name', ['銘柄', '商品名', 'コーヒー名', '豆の名前', 'name', 'coffee name', 'product']],
+  ['origin', ['生産国', '生産地', '原産国', '原産地', '産地', '国名', '国', 'country', 'origin']],
+  ['location', ['location', '所在地']],
+  ['region', ['地域', '地区', 'エリア', '州', '県', 'region', 'area', 'state', 'province', 'zone', 'district']],
+  ['producer', ['生産者', '農園主', 'producer', 'producers', 'farmer', 'grower', 'owner']],
+  ['farm', ['農園名', '農園', '農場', 'farm', 'estate', 'finca', 'hacienda', 'fazenda']],
+  ['processor', ['精製所', 'ウォッシングステーション', 'ウォッシング ステーション', 'washing station', 'wet mill', 'mill', 'processor', 'station']],
+  ['altitude', ['標高', '高度', 'altitude', 'elevation']],
+  ['process', ['精製方法', '精製', '生産処理', '処理方法', '加工方法', 'プロセス', 'process', 'processing', 'method']],
+  ['variety', ['品種', 'variety', 'varietal', 'varieties', 'varietals', 'cultivar', 'cultivars']],
+  ['roastLevel', ['焙煎度合い', '焙煎度', 'ロースト', 'roast level', 'roast']],
+  ['roastDate', ['焙煎日', 'roast date', 'roasted on', 'roasted']],
+  ['roaster', ['焙煎所', '焙煎者', '焙煎', 'roaster', 'roastery', 'roasted by']],
+  ['ignore', ['規格', 'グレード', 'grade', 'acidity', '酸味', 'tasting notes', 'flavor', 'sweetness', 'body']],
+];
+const CARD_FIELD_NAMES = { shop: '購入店（焙煎所）', name: '銘柄', origin: '生産地', producer: '生産者', farm: '農園', processor: '精製所', altitude: '標高 (m)', process: '精製方法', variety: '品種', roastLevel: '焙煎度', roastDate: '焙煎日' };
+const CARD_LABEL_LIST = CARD_LABELS.flatMap(([key, ls]) => ls.map(l => ({ key, label: l })))
+  .sort((a, b) => b.label.length - a.label.length);
+const STRICT_LABELS = new Set(['finca', 'hacienda', 'fazenda', 'estate']);
+const LEADING_MARK = /^[\s・•●○◆◇■□▶▷►>*\-–—|]+/;
+const isAsciiWord = c => /[a-z0-9]/i.test(c || '');
+
+/** 行の先頭が見出しなら { key, rest } を返す */
+function matchCardLabel(line) {
+  // 「農　園」「標　高」のように字の間を空けた見出しも拾う
+  const t = line.replace(LEADING_MARK, '').replace(/^([一-龥]{1,3})((?:\s+[一-龥]){1,3})(?=\s|$)/, (m0, a, b) => a + b.replace(/\s+/g, ''));
+  const low = t.toLowerCase();
+  for (const { key, label } of CARD_LABEL_LIST) {
+    if (!low.startsWith(label)) continue;
+    const ascii = /^[a-z ]+$/.test(label);
+    const next = t.charAt(label.length);
+    if (ascii && isAsciiWord(next)) continue; // "origins" などの途中一致を避ける
+    let rest = t.slice(label.length);
+    // 英語ラベルは区切り（: や空白）が必要。「Process Washed」も可
+    if (ascii && rest && !/^[\s:=|/／()（）\-–—]/.test(rest)) continue;
+    // 見出しの直後がひらがななら文章（例:「焙煎したての…」「標高の高い…」）
+    if (!ascii && /^[ぁ-ん]/.test(rest)) continue;
+    // 銘柄に使われやすい語（Finca El Paraiso など）は「:」が続くときだけ見出しにする
+    if (STRICT_LABELS.has(label) && !/^\s*:/.test(rest)) continue;
+    // 漢字ラベルの直後に別の漢字が続くとき（例:「国内」）は見出しと見なさない
+    if (!ascii && /^[一-龥]/.test(rest) && label.length <= 2) continue;
+    rest = stripCardSeparators(rest);
+    // 「品種 / Variety: ...」のような併記: 同じ項目の別の見出しを取り除く
+    for (let i = 0; i < 2; i++) {
+      const again = CARD_LABEL_LIST.find(x => x.key === key && rest.toLowerCase().startsWith(x.label) && !isAsciiWord(rest.charAt(x.label.length)));
+      if (!again) break;
+      rest = stripCardSeparators(rest.slice(again.label.length));
+    }
+    return { key, rest };
+  }
+  return null;
+}
+function stripCardSeparators(s) {
+  return s.replace(/^[\s:=|/()（）\-–—]+/, '').replace(/^[(（][^)）]*[)）]\s*[:]?\s*/, '').trim();
+}
+
+function cardAltitude(v) {
+  let s = v.replace(/(\d),(?=\d{3})/g, '$1');
+  s = s.replace(/\s*(m\.?a\.?s\.?l\.?|masl|meters?|metres?|メートル|m)\b\.?/gi, '').replace(/\s*(m|メートル)$/i, '');
+  s = s.replace(/\s*(?:[~〜～\-–—]|to)\s*/gi, ' - ');
+  return s.trim();
+}
+function cardProcess(v) { return v.trim(); } // カードの書き方のまま入れる（日本語への置き換えはしない）
+function cardRoastLevel(v) {
+  const low = v.toLowerCase();
+  const map = [
+    [/中深|フルシティ|full\s*city|medium[\s-]*dark/, '中深煎り'],
+    [/中浅|ハイ|high|medium[\s-]*light|light[\s-]*medium/, '中浅煎り'],
+    [/深|フレンチ|イタリアン|french|italian|dark/, '深煎り'],
+    [/浅|ライト|シナモン|light|cinnamon|nordic/, '浅煎り'],
+    [/中|ミディアム|シティ|city|medium/, '中煎り'],
+  ];
+  for (const [re, lv] of map) if (re.test(low)) return lv;
+  return v;
+}
+function cardRoastDate(v) {
+  let m = v.match(/(20\d{2})\s*[.\/\-年]\s*(\d{1,2})\s*[.\/\-月]\s*(\d{1,2})/);
+  if (m) return `${m[1]}-${pad(+m[2])}-${pad(+m[3])}`;
+  m = v.match(/(\d{1,2})\s*[.\/\-]\s*(\d{1,2})\s*[.\/\-]\s*(20\d{2})/); // 日.月.年（欧州式）とみなす
+  if (m) return `${m[3]}-${pad(+m[2])}-${pad(+m[1])}`;
+  m = v.match(/(\d{1,2})\s*[月\/]\s*(\d{1,2})\s*日?/);
+  if (m) {
+    const now = new Date();
+    let y = now.getFullYear();
+    if (+m[1] > now.getMonth() + 1 + 1) y--; // 未来の月なら前年
+    return `${y}-${pad(+m[1])}-${pad(+m[2])}`;
+  }
+  return '';
+}
+function splitVarieties(v) {
+  return v.split(/\s*(?:[\/,、，&＋+;；]|\band\b|と)\s*/i).map(x => x.trim()).filter(Boolean);
+}
+
+const CARD_HEADINGS = /^(coffee information|information|product information|商品情報|コーヒー豆の情報|tasting notes?)$/i;
+/** 文字を項目に振り分ける。戻り値 { fields: {key: value}, guessedName, unmatched: [行] } */
+function parseCardText(text) {
+  const lines = String(text || '').normalize('NFKC').split(/\r?\n/).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const raw = {}; const unmatched = []; let guessedName = '';
+  const put = (key, val) => {
+    if (!val || key === 'ignore') return;
+    if (key === 'variety') raw.variety = [...(raw.variety || []), ...splitVarieties(val)];
+    else if (!raw[key]) raw[key] = val;
+  };
+  const labels = lines.map(l => matchCardLabel(l));
+  const used = new Set();
+  for (let i = 0; i < lines.length; i++) {
+    const m = labels[i];
+    if (!m) continue;
+    used.add(i);
+    if (m.rest) {
+      let val = m.rest;
+      // 値が「,」「、」「and」で終わるときは次の行に続いている
+      while (/(?:[,、/&]|\band)$/i.test(val) && i + 1 < lines.length && !labels[i + 1]) { val += ' ' + lines[++i]; used.add(i); }
+      put(m.key, val);
+      continue;
+    }
+    // 見出しだけの行: 見出しが続けて並ぶ（表を列ごとに読んだ）ときは、続く同じ数の行を順に値にする
+    let j = i; const keys = [];
+    while (j < lines.length && labels[j] && !labels[j].rest) { keys.push(labels[j].key); used.add(j); j++; }
+    let k = 0;
+    while (k < keys.length && j < lines.length && !labels[j]) {
+      let val = lines[j]; used.add(j); j++;
+      while (/(?:[,、/&]|\band)$/i.test(val) && j < lines.length && !labels[j]) { val += ' ' + lines[j]; used.add(j); j++; }
+      put(keys[k], val); k++;
+    }
+    i = j - 1;
+  }
+  lines.forEach((l, i) => { if (!used.has(i)) unmatched.push(l); });
+
+  const f = {};
+  if (raw.name) f.name = raw.name;
+  // LOCATION「Gedeb, Yirgachefe / 2,100m」のように標高が同じ行にあるとき
+  if (raw.location) {
+    const am = raw.location.match(/^(.*?)[\s/,]*((?:\d[\d,.]*\s*(?:[~〜\-–—]|to)\s*)?\d[\d,.]*\s*(?:m|masl|meters?)\.?)\s*$/i);
+    if (am) { raw.location = am[1].trim(); if (!raw.altitude) raw.altitude = am[2]; }
+  }
+  const place = [raw.origin, raw.region, raw.location].filter(Boolean);
+  if (place.length) f.origin = place.join(' / ');
+  if (raw.producer) f.producer = raw.producer;
+  if (raw.farm) f.farm = raw.farm;
+  if (raw.processor) f.processor = raw.processor;
+  if (raw.altitude) f.altitude = cardAltitude(raw.altitude);
+  if (raw.process) f.process = cardProcess(raw.process);
+  if (raw.variety && raw.variety.length) f.variety = [...new Set(raw.variety)];
+  // 焙煎度は「LIGHT ■■□□ DARK」のような目盛りだと読めないので使わない
+  if (raw.roastLevel && !(/light|浅/i.test(raw.roastLevel) && /dark|深/i.test(raw.roastLevel))) {
+    const lv = cardRoastLevel(raw.roastLevel);
+    if (ROAST_LEVELS.includes(lv)) f.roastLevel = lv;
+  }
+  if (!f.roastLevel) { // 説明文の頭が「浅煎り。」のようなとき
+    const lm = unmatched.map(l => l.match(/^(浅煎り|中浅煎り|中煎り|中深煎り|深煎り)/)).find(Boolean);
+    if (lm) f.roastLevel = lm[1];
+  }
+  if (raw.roastDate) { const d = cardRoastDate(raw.roastDate); if (d) f.roastDate = d; }
+  if (raw.roaster) f.shop = raw.roaster;
+  // 銘柄の見出しが無いときは、見出しでも文章でもない最初の短い行を候補にする。
+  // 英大文字の見出し行が続くとき（「TEMBO TEMBO」「TANZANIA」）はつなげる
+  if (!f.name && Object.keys(f).length) {
+    const isCand = l => l && !CARD_HEADINGS.test(l) && !/[:。、]/.test(l) && l.length <= 40 && !/^(https?:|www\.|[\w.-]+\.(com|jp|net))/i.test(l);
+    const idx = lines.findIndex((l, i) => !used.has(i) && isCand(l));
+    if (idx >= 0) {
+      guessedName = lines[idx];
+      const caps = l => /^[A-Z0-9 &'.\-]+$/.test(l);
+      for (let n = idx + 1; caps(guessedName) && n < lines.length && !used.has(n) && caps(lines[n]) && isCand(lines[n]); n++) guessedName += ' ' + lines[n];
+    }
+  }
+  return { fields: f, guessedName, unmatched };
+}
+
+/** 豆フォームの欄の今の値 */
+function beanFormValue(form, key) {
+  if (key === 'variety') return $$('input[name="variety"]', form).map(e => e.value.trim()).filter(Boolean);
+  const name = { name: 'brand', altitude: 'altitudeM' }[key] || key;
+  return (form.elements[name] && form.elements[name].value || '').trim();
+}
+function setBeanFormValue(form, key, value) {
+  if (key === 'variety') {
+    const have = $$('input[name="variety"]', form);
+    const current = have.map(e => e.value.trim()).filter(Boolean);
+    const add = value.filter(v => !current.includes(v));
+    for (const v of add) {
+      let empty = $$('input[name="variety"]', form).find(e => !e.value.trim());
+      if (!empty) { $('#addVariety').click(); empty = $$('input[name="variety"]', form).pop(); }
+      empty.value = v;
+      empty.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    document.activeElement && document.activeElement.blur && document.activeElement.blur();
+    return;
+  }
+  const name = { name: 'brand', altitude: 'altitudeM' }[key] || key;
+  const el = form.elements[name];
+  if (!el) return;
+  if (el.tagName === 'SELECT' && ![...el.options].some(o => o.value === value || o.text === value)) {
+    el.insertAdjacentHTML('beforeend', `<option>${esc(value)}</option>`);
+  }
+  el.value = value;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function openCardImport(form) {
+  const ov = document.createElement('div');
+  ov.className = 'sheet-overlay';
+  ov.setAttribute('data-testid', 'card-import');
+  ov.innerHTML = `<div class="sheet" role="dialog" aria-label="豆のカードから入力">
+    <h2 style="margin-top:0">豆のカードから入力</h2>
+    <ol class="small card-howto">
+      <li>カメラでカードを撮る</li>
+      <li>写真アプリでその写真を開き、文字を長押し →「すべてを選択」→「コピー」</li>
+      <li>このアプリに戻り、下の「貼り付けて振り分ける」を押す</li>
+    </ol>
+    <button type="button" class="btn primary block" data-act="paste" data-testid="card-paste">📋 貼り付けて振り分ける</button>
+    <p class="hint">貼り付けがうまくいかないときは、下の欄を長押しして「ペースト」してから「項目に振り分ける」を押してください。</p>
+    <textarea id="cardText" data-testid="card-text" rows="7" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="ここにカードの文字を入れます"></textarea>
+    <div class="btn-row">
+      <button type="button" class="btn" data-act="cancel" data-testid="card-cancel">閉じる</button>
+      <button type="button" class="btn primary" data-act="parse" data-testid="card-parse">項目に振り分ける</button>
+    </div>
+    <div id="cardResult"></div>
+  </div>`;
+  document.body.appendChild(ov);
+  const close = () => { ov.remove(); if (currentCleanup === close) currentCleanup = null; };
+  currentCleanup = close;
+  const ta = $('#cardText', ov), result = $('#cardResult', ov);
+  $('[data-act=cancel]', ov).onclick = close;
+  $('[data-act=paste]', ov).onclick = async () => {
+    try {
+      const t = await navigator.clipboard.readText();
+      if (!t || !t.trim()) { toast('コピーした文字がありません。写真の文字をコピーしてから押してください'); return; }
+      ta.value = t;
+      $('[data-act=parse]', ov).click();
+    } catch (_) {
+      ta.focus();
+      toast('欄を長押しして「ペースト」してから「項目に振り分ける」を押してください', 4000);
+    }
+  };
+  $('[data-act=parse]', ov).onclick = () => {
+    const { fields, guessedName, unmatched } = parseCardText(ta.value);
+    const rows = [];
+    const order = ['name', 'shop', 'origin', 'producer', 'farm', 'processor', 'altitude', 'process', 'variety', 'roastLevel', 'roastDate'];
+    for (const key of order) {
+      let value = fields[key], guessed = false;
+      if (key === 'name' && !value && guessedName) { value = guessedName; guessed = true; }
+      if (value == null || (Array.isArray(value) && !value.length)) continue;
+      const cur = beanFormValue(form, key);
+      const curText = Array.isArray(cur) ? cur.join(' / ') : cur;
+      const valText = Array.isArray(value) ? value.join(' / ') : value;
+      const same = key === 'variety' ? value.every(v => cur.includes(v)) : cur === value;
+      // 空の欄だけ最初からチェック。入力済みの欄は上書きしない（自分で選べる）
+      const checked = !same && (key === 'variety' || !cur);
+      rows.push({ key, value, valText, curText, checked, same, guessed });
+    }
+    if (!rows.length) {
+      result.innerHTML = `<div class="notice" data-testid="card-none">項目に当てはまる文字が見つかりませんでした。「品種: ゲイシャ」のように見出しの付いた行を読み取ります。</div>`;
+      return;
+    }
+    result.innerHTML = `<div class="label" style="margin:12px 0 6px">入力する項目を選んでください</div>
+      <ul class="card-fields">${rows.map((r, i) => `<li><label class="checkline" data-testid="card-field-${r.key}">
+        <input type="checkbox" data-i="${i}" ${r.checked ? 'checked' : ''} ${r.same ? 'disabled' : ''}>
+        <span><span class="small muted">${esc(CARD_FIELD_NAMES[r.key])}${r.guessed ? '（1行目から推測）' : ''}</span><br><strong>${esc(r.valText)}</strong>
+        ${r.same ? '<br><span class="small muted">入力済みと同じ</span>' : r.curText ? `<br><span class="small muted">${r.key === 'variety' ? '今の品種に追加' : `今の値「${esc(r.curText)}」を置き換え`}</span>` : ''}</span>
+      </label></li>`).join('')}</ul>
+      ${unmatched.length ? `<details class="small" style="margin-top:8px"><summary>使わなかった行（${unmatched.length}）</summary><div class="muted pre" data-testid="card-unmatched">${esc(unmatched.join('\n'))}</div></details>` : ''}
+      <button type="button" class="btn primary block" data-testid="card-apply" id="cardApply" style="margin-top:12px">選んだ項目を入力する</button>`;
+    result.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    $('#cardApply', ov).onclick = () => {
+      let n = 0;
+      $$('input[type=checkbox][data-i]', result).forEach(cb => {
+        if (!cb.checked) return;
+        const r = rows[+cb.dataset.i];
+        setBeanFormValue(form, r.key, r.value); n++;
+      });
+      dirty = dirty || n > 0;
+      close();
+      toast(n ? `${n}項目を入力しました。内容を確かめて保存してください` : '入力した項目はありません');
+    };
+  };
 }
 
 /* ---------------- カメラで色を取る ---------------- */
@@ -1586,6 +1873,10 @@ async function start() {
     return;
   }
   try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (_) {}
+  if (IS_TRIAL) {
+    document.title += '（試作版）';
+    $('.topbar').insertAdjacentHTML('beforeend', '<span class="trial-badge" data-testid="trial-badge">試作版</span>');
+  }
   try { await migrateVarieties(); } catch (_) {}
   preventContactAutofill();
   if (!location.hash) history.replaceState(null, '', '#/brews');
