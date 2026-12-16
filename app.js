@@ -5,11 +5,13 @@
  */
 'use strict';
 
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.5.0';
+/** EXT/TDS 欄の値（末尾の % は無視。「%」だけは誤り） */
+function pctField(v) { v = String(v ?? '').trim(); return /^[%％]$/.test(v) ? NaN : numOrNull(v.replace(/[%％]$/, '').trim()); }
 /** 試作版（…/trial/ に置いたもの）は本番とデータを分ける */
 const IS_TRIAL = /\/trial\//.test(location.pathname);
 const EXPORT_FORMAT = 'coffee-brew-log';
-const SCHEMA_VERSION = 4; // v1.3.0: 豆に producer / farm、品種は varieties[]（複数）、記録に extractionYieldPct / tdsPct。 v1.2.0: 器具の写真 devices[] を追加。 v1.1.0: 豆に processor / altitudeM / process / variety / colorHex を追加。器具は自由入力
+const SCHEMA_VERSION = 5; // v1.5.0: レシピに grinder（グラインダー）。 v1.3.0: 豆に producer / farm、品種は varieties[]（複数）、記録に extractionYieldPct / tdsPct。 v1.2.0: 器具の写真 devices[] を追加。 v1.1.0: 豆に processor / altitudeM / process / variety / colorHex を追加。器具は自由入力
 const DEVICES = ['V60', 'V60 Neo Switch', 'AeroPress'];
 const DEVICE_LABEL = { 'V60': 'V60', 'V60 Neo Switch': 'V60 Neo スイッチ', 'AeroPress': 'エアロプレス' };
 const ROAST_LEVELS = ['浅煎り', '中浅煎り', '中煎り', '中深煎り', '深煎り'];
@@ -176,7 +178,7 @@ function recipeSummary(r) {
   if (r.doseG != null) parts.push(`${r.doseG}g`);
   if (r.waterMl != null) parts.push(`${r.waterMl}ml`);
   if (r.waterTempC != null) parts.push(`${r.waterTempC}℃`);
-  if (r.grindSize) parts.push(`挽き目 ${r.grindSize}`);
+  if (r.grindSize || r.grinder) parts.push(`挽き目 ${[r.grindSize, r.grinder ? `（${r.grinder}）` : ''].join('')}`.trim());
   const rt = ratio(r);
   if (rt) parts.push(rt);
   return parts.join(' / ');
@@ -335,9 +337,15 @@ async function deleteWithUndo(store, id, label, rerender) {
 function byNameJa(a, b) { return (a.name || '').localeCompare(b.name || '', 'ja'); }
 
 /* レシピの中身（比較・スナップショット用） */
-const RECIPE_FIELDS = ['device', 'doseG', 'waterMl', 'waterTempC', 'grindSize', 'steps'];
+const RECIPE_FIELDS = ['device', 'doseG', 'waterMl', 'waterTempC', 'grinder', 'grindSize', 'steps'];
 function recipeContent(r) {
-  return { device: r.device || '', doseG: r.doseG ?? null, waterMl: r.waterMl ?? null, waterTempC: r.waterTempC ?? null, grindSize: r.grindSize || '', steps: Array.isArray(r.steps) ? r.steps.slice() : [] };
+  return { device: r.device || '', doseG: r.doseG ?? null, waterMl: r.waterMl ?? null, waterTempC: r.waterTempC ?? null, grinder: r.grinder || '', grindSize: r.grindSize || '', steps: Array.isArray(r.steps) ? r.steps.slice() : [] };
+}
+/** これまでに使ったグラインダー（レシピと記録から、新しい順・重複なし） */
+let grinderOptions = [];
+function updateGrinderOptions(recipes, brews = []) {
+  const items = [...recipes, ...brews.map(b => ({ grinder: b.recipe && b.recipe.grinder, updatedAt: b.updatedAt }))];
+  grinderOptions = historyValues(items, 'grinder');
 }
 function sameRecipeContent(a, b) {
   const x = recipeContent(a), y = recipeContent(b);
@@ -501,6 +509,7 @@ async function viewBrewDetail(id) {
         <dt>TDS</dt><dd data-testid="brew-detail-tds">${b.tdsPct != null ? esc(pctText(b.tdsPct)) : '<span class="muted">—</span>'}</dd>
       </dl>
     </div>
+    ${b.extractionYieldPct != null && b.tdsPct != null ? `<div class="card goldcup" data-testid="goldcup">${goldCupHTML(b.extractionYieldPct, b.tdsPct)}</div>` : ''}
     <h2>味のコメント</h2>
     <div class="card pre">${b.tasteComment ? esc(b.tasteComment) : '<span class="muted">（なし）</span>'}</div>
     <h2>使ったレシピ</h2>
@@ -539,6 +548,7 @@ function recipeFieldsHTML(r, prefix = '', devices = DEVICES, withPhoto = false) 
       <div class="field"><label for="${p}waterTempC">湯温 (℃)</label><input id="${p}waterTempC" data-testid="recipe-water-temp" name="waterTempC" type="number" inputmode="decimal" step="1" min="0" max="100" value="${esc(r.waterTempC ?? '')}"></div>
       <div class="field"><label for="${p}grindSize">挽き目</label><input id="${p}grindSize" data-testid="recipe-grind" name="grindSize" type="text" placeholder="例: 中細挽き / 22クリック" value="${esc(r.grindSize || '')}"></div>
     </div>
+    <div class="field"><label for="${p}grinder">グラインダー</label>${comboHTML({ id: `${p}grinder`, name: 'grinder', value: r.grinder || '', options: grinderOptions, testid: 'recipe-grinder', placeholder: '例: Comandante C40' })}</div>
     <div class="field"><label for="${p}steps">注湯・抽出ステップ（1行に1ステップ）</label>
       <textarea id="${p}steps" data-testid="recipe-step-input" name="steps" rows="5" placeholder="0:00 蒸らし 30g&#10;0:30 2投目 60g（1:00まで）&#10;1:30 スイッチを開く">${esc((r.steps || []).join('\n'))}</textarea>
       <div class="hint">スイッチの開閉や、エアロプレスの「浸漬○分→プレス」もステップとして書けます。</div></div>
@@ -547,7 +557,7 @@ function recipeFieldsHTML(r, prefix = '', devices = DEVICES, withPhoto = false) 
 /** フォームからレシピ内容を読む。errors にエラーを積む */
 function readRecipeFields(form, errors) {
   const get = n => form.elements[n].value;
-  const out = { device: normalizeDevice(get('device')), grindSize: get('grindSize').trim(), steps: stepsFromText(get('steps')) };
+  const out = { device: normalizeDevice(get('device')), grinder: get('grinder').trim(), grindSize: get('grindSize').trim(), steps: stepsFromText(get('steps')) };
   for (const [k, label, max] of [['doseG', '豆の量', 1000], ['waterMl', '湯量', 5000], ['waterTempC', '湯温', 100]]) {
     const v = numOrNull(get(k));
     if (v !== null && (isNaN(v) || v <= 0 || v > max)) { errors.push([k, `${label}は0より大きく${max}以下の数値で入力してください（未入力も可）`]); out[k] = null; } else out[k] = v;
@@ -592,6 +602,7 @@ async function viewBrewForm(id, fromId, useDraft = false) {
   const [beans, recipes] = await Promise.all([db.all('beans'), db.all('recipes')]);
   beans.sort((a, b) => (b.roastDate || '').localeCompare(a.roastDate || '') || byNameJa(a, b));
   const devs = deviceList(recipes);
+  updateGrinderOptions(recipes, await db.all('brews'));
   recipes.sort((a, b) => devs.indexOf(a.device) - devs.indexOf(b.device) || byNameJa(a, b));
   let brew = null;
   if (id) {
@@ -698,6 +709,7 @@ async function viewBrewForm(id, fromId, useDraft = false) {
         <input id="tdsPct" data-testid="brew-tds" name="tdsPct" type="text" inputmode="decimal" placeholder="例 1.35" value="${esc(brew.tdsPct ?? '')}">
         <div class="hint">Total Dissolved Solids</div></div>
     </div>
+    <div class="goldcup" id="goldCup" data-testid="goldcup">${goldCupHTML(brew.extractionYieldPct, brew.tdsPct)}</div>
     <div class="field"><label for="tasteComment">味のコメント</label>
       <textarea id="tasteComment" data-testid="brew-taste" name="tasteComment" rows="5" placeholder="酸味・甘さ・苦味・濃さ、次に試したいことなど">${esc(brew.tasteComment || '')}</textarea></div>
 
@@ -708,6 +720,13 @@ async function viewBrewForm(id, fromId, useDraft = false) {
   trackDirty(form);
   bindCombos(form);
   const box = $('#recipeBox'), modBox = $('#modifiedBox'), saveAsNew = $('#saveAsNew'), nameField = $('#newNameField');
+  // ゴールドカップのマップを入力に合わせて動かす
+  const refreshGoldCup = () => {
+    const e = pctField(form.elements.extractionYieldPct.value), t = pctField(form.elements.tdsPct.value);
+    $('#goldCup').innerHTML = goldCupHTML(e, t);
+  };
+  form.elements.extractionYieldPct.addEventListener('input', refreshGoldCup);
+  form.elements.tdsPct.addEventListener('input', refreshGoldCup);
 
   function baseRecipe() { return recipeById.get(form.elements.recipeId.value) || null; }
   function currentContent() { return readRecipeFields(form, []); }
@@ -777,9 +796,10 @@ async function viewBrewForm(id, fromId, useDraft = false) {
     };
     setVal('recipeId', f.recipeId);
     if (form.elements.recipeId.value === f.recipeId) {
-      for (const k of ['device', 'doseG', 'waterMl', 'waterTempC', 'grindSize', 'steps']) setVal(k, f[k]);
+      for (const k of ['device', 'doseG', 'waterMl', 'waterTempC', 'grinder', 'grindSize', 'steps']) setVal(k, f[k]);
     } else fillRecipe(baseRecipe());
     for (const k of ['brewedAt', 'beanId', 'brewTime', 'yieldAmount', 'yieldUnit', 'extractionYieldPct', 'tdsPct', 'tasteComment', 'saveAsNew', 'newRecipeName']) setVal(k, f[k]);
+    refreshGoldCup();
     if (preRecipeId && recipeById.has(preRecipeId)) { form.elements.recipeId.value = preRecipeId; fillRecipe(recipeById.get(preRecipeId)); }
     if (preBeanId && beans.some(b => b.id === preBeanId)) form.elements.beanId.value = preBeanId;
     dirty = true;
@@ -802,8 +822,7 @@ async function viewBrewForm(id, fromId, useDraft = false) {
     if (bt !== null && (isNaN(bt) || bt <= 0 || bt > 24 * 3600)) errors.push(['brewTime', '抽出時間は「330」や「3:30」のように入力してください']);
     const ya = numOrNull(form.elements.yieldAmount.value);
     if (ya !== null && (isNaN(ya) || ya <= 0 || ya > 5000)) errors.push(['yieldAmount', '抽出量は0より大きく5000以下の数値で入力してください（未入力も可）']);
-    const pctField = v => { v = v.trim(); return /^[%％]$/.test(v) ? NaN : numOrNull(v.replace(/[%％]$/, '').trim()); }; // 「%」だけは誤り
-    const ext = pctField(form.elements.extractionYieldPct.value);
+      const ext = pctField(form.elements.extractionYieldPct.value);
     if (ext !== null && (isNaN(ext) || ext <= 0 || ext > 100)) errors.push(['extractionYieldPct', 'EXTは0より大きく100以下の数値（%）で入力してください（未入力も可）']);
     const tds = pctField(form.elements.tdsPct.value);
     if (tds !== null && (isNaN(tds) || tds <= 0 || tds > 30)) errors.push(['tdsPct', 'TDSは0より大きく30以下の数値（%）で入力してください（未入力も可）']);
@@ -1002,6 +1021,55 @@ async function viewBeanForm(id, ret) {
       go('#/beans', { replace: true });
     });
   }
+}
+
+/* ---------------- ゴールドカップ・スタンダードのマップ ---------------- */
+/* 横軸 EXT（左が低い＝酸味、右が高い＝苦味）、縦軸 TDS（上が濃い、下が薄い）。
+ * 3×3 の格子の中央がゴールドカップの範囲（EXT 18〜22%、TDS 1.15〜1.35%）。 */
+const GOLD_CUP = { extMin: 18, extMax: 22, tdsMin: 1.15, tdsMax: 1.35 };
+// 中央のマスが全体の 1/3 になるよう、範囲の幅の分だけ両側に広げる
+const GC_EXT = [GOLD_CUP.extMin - (GOLD_CUP.extMax - GOLD_CUP.extMin), GOLD_CUP.extMax + (GOLD_CUP.extMax - GOLD_CUP.extMin)]; // 14〜26
+const GC_TDS = [GOLD_CUP.tdsMin - (GOLD_CUP.tdsMax - GOLD_CUP.tdsMin), GOLD_CUP.tdsMax + (GOLD_CUP.tdsMax - GOLD_CUP.tdsMin)]; // 0.95〜1.55
+/** 入力値の位置を言葉で */
+function goldCupVerdict(ext, tds) {
+  const v = [];
+  if (tds > GOLD_CUP.tdsMax) v.push('濃い'); else if (tds < GOLD_CUP.tdsMin) v.push('薄い');
+  if (ext < GOLD_CUP.extMin) v.push('酸味寄り（抽出不足）'); else if (ext > GOLD_CUP.extMax) v.push('苦味寄り（過抽出）');
+  return v.length ? v.join('・') : 'ゴールドカップの範囲内';
+}
+function goldCupSVG(ext, tds) {
+  const L = 44, T = 26, W = 222, H = 180; // 格子の位置と大きさ
+  const x = e => L + (e - GC_EXT[0]) / (GC_EXT[1] - GC_EXT[0]) * W;
+  const y = t => T + (GC_TDS[1] - t) / (GC_TDS[1] - GC_TDS[0]) * H;
+  const has = ext != null && tds != null && !isNaN(ext) && !isNaN(tds);
+  let dot = '';
+  if (has) {
+    const px = x(ext), py = y(tds);
+    const cx = Math.min(L + W - 6, Math.max(L + 6, px)), cy = Math.min(T + H - 6, Math.max(T + 6, py));
+    const out = cx !== px || cy !== py; // 図の外の値は端に寄せて白抜きで示す
+    dot = `<circle data-testid="goldcup-dot" data-out="${out ? 1 : 0}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="7" fill="${out ? '#fff' : 'var(--brown)'}" stroke="var(--brown)" stroke-width="2.5"/>`;
+  }
+  const gx = [x(GOLD_CUP.extMin), x(GOLD_CUP.extMax)], gy = [y(GOLD_CUP.tdsMax), y(GOLD_CUP.tdsMin)];
+  return `<svg class="goldcup-svg" viewBox="0 0 310 250" role="img" aria-label="ゴールドカップ・スタンダードのマップ">
+    <rect x="${gx[0]}" y="${gy[0]}" width="${gx[1] - gx[0]}" height="${gy[1] - gy[0]}" fill="#f3dfb5"/>
+    <rect x="${L}" y="${T}" width="${W}" height="${H}" fill="none" stroke="#5a361f" stroke-width="2"/>
+    ${gx.map(v => `<line x1="${v}" y1="${T}" x2="${v}" y2="${T + H}" stroke="#5a361f" stroke-width="1.5"/>`).join('')}
+    ${gy.map(v => `<line x1="${L}" y1="${v}" x2="${L + W}" y2="${v}" stroke="#5a361f" stroke-width="1.5"/>`).join('')}
+    <text x="${L + W / 2}" y="${T - 9}" text-anchor="middle" class="gc-label">濃い</text>
+    <text x="${L + W / 2}" y="${T + H + 34}" text-anchor="middle" class="gc-label">薄い</text>
+    <text x="${L - 8}" y="${T + H / 2 + 5}" text-anchor="end" class="gc-label">酸味</text>
+    <text x="${L + W + 8}" y="${T + H / 2 + 5}" class="gc-label">苦味</text>
+    ${gx.map((v, i) => `<text x="${v}" y="${T + H + 15}" text-anchor="middle" class="gc-tick">${[GOLD_CUP.extMin, GOLD_CUP.extMax][i]}%</text>`).join('')}
+    ${gy.map((v, i) => `<text x="${L + W + 4}" y="${v + 4}" class="gc-tick">${[GOLD_CUP.tdsMax, GOLD_CUP.tdsMin][i]}</text>`).join('')}
+    ${dot}
+  </svg>`;
+}
+/** マップと説明（入力値が揃っていなければ案内） */
+function goldCupHTML(ext, tds) {
+  const has = ext != null && tds != null && !isNaN(ext) && !isNaN(tds);
+  return `${goldCupSVG(ext, tds)}
+    <div class="goldcup-note small" data-testid="goldcup-verdict">${has ? `EXT ${esc(ext)}% ・ TDS ${esc(tds)}% ― <strong>${esc(goldCupVerdict(ext, tds))}</strong>` : '<span class="muted">EXT と TDS の両方を入れると、位置が表示されます</span>'}</div>
+    <div class="muted small">中央の四角：ゴールドカップ・スタンダード（EXT 18〜22%、TDS 1.15〜1.35%）</div>`;
 }
 
 /* ---------------- 豆のカードから入力（試作） ---------------- */
@@ -1444,6 +1512,7 @@ async function viewRecipeDetail(id) {
         <dt>湯量</dt><dd>${r.waterMl != null ? esc(r.waterMl) + ' ml' : '—'}${ratio(r) ? `<span class="muted small">（${esc(ratio(r))}）</span>` : ''}</dd>
         <dt>湯温</dt><dd>${r.waterTempC != null ? esc(r.waterTempC) + ' ℃' : '—'}</dd>
         <dt>挽き目</dt><dd>${r.grindSize ? esc(r.grindSize) : '—'}</dd>
+        <dt>グラインダー</dt><dd>${r.grinder ? esc(r.grinder) : '—'}</dd>
       </dl>
       ${r.steps && r.steps.length ? `<div class="label" style="margin-top:10px">ステップ</div><ol class="steps">${r.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}
     </div>
@@ -1467,7 +1536,7 @@ async function viewRecipeDetail(id) {
 
 async function viewRecipeForm(id, ret) {
   setTab('recipes');
-  let r = { name: '', device: '', doseG: null, waterMl: null, waterTempC: null, grindSize: '', steps: [] };
+  let r = { name: '', device: '', doseG: null, waterMl: null, waterTempC: null, grinder: '', grindSize: '', steps: [] };
   let usedCount = 0;
   if (id) {
     const x = await db.get('recipes', id);
@@ -1477,7 +1546,9 @@ async function viewRecipeForm(id, ret) {
     setHeader('レシピを編集', `#/recipes/${id}`);
   } else setHeader('レシピを登録', ret === 'brew' ? brewReturnHash() : '#/recipes');
   const allRecipes = await db.all('recipes');
-  const devs = deviceList(allRecipes, await db.all('brews'));
+  const allBrews = await db.all('brews');
+  const devs = deviceList(allRecipes, allBrews);
+  updateGrinderOptions(allRecipes, allBrews);
 
   view().innerHTML = `<form id="recipeForm" novalidate>
     <div class="field"><label for="recipeLabel">レシピ名<span class="req">必須</span></label><input id="recipeLabel" data-testid="recipe-name" name="recipeLabel" type="text" value="${esc(r.name)}" required placeholder="例: 4:6メソッド / スイッチ ハイブリッド"></div>
@@ -1706,7 +1777,7 @@ function normalizeImport(data) {
       roastLevel: str(b.roastLevel), roastDate: str(b.roastDate), shop: str(b.shop), colorHex: normalizeHex(b.colorHex), createdAt: str(b.createdAt) || nowISO(), updatedAt: str(b.updatedAt) || nowISO(),
     };
   });
-  const rc = r => ({ device: normalizeDevice(r && r.device), doseG: num(r && r.doseG), waterMl: num(r && r.waterMl), waterTempC: num(r && r.waterTempC), grindSize: str(r && r.grindSize), steps: Array.isArray(r && r.steps) ? r.steps.map(str).filter(Boolean) : [] });
+  const rc = r => ({ device: normalizeDevice(r && r.device), doseG: num(r && r.doseG), waterMl: num(r && r.waterMl), waterTempC: num(r && r.waterTempC), grinder: str(r && r.grinder), grindSize: str(r && r.grindSize), steps: Array.isArray(r && r.steps) ? r.steps.map(str).filter(Boolean) : [] });
   const recipes = data.recipes.map((r, i) => {
     checkId(r, 'recipes', i);
     return { id: str(r.id), name: str(r.name) || '(名称なし)', ...rc(r), basedOnRecipeId: r.basedOnRecipeId ? str(r.basedOnRecipeId) : null, createdAt: str(r.createdAt) || nowISO(), updatedAt: str(r.updatedAt) || nowISO() };

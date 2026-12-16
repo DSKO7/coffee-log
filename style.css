@@ -237,3 +237,11 @@ input[type="color"] { font-size: 16px; }
 .card-fields li { border-bottom: 1px solid rgba(0,0,0,.08); padding: 8px 0; }
 .card-fields .checkline { display: flex; gap: 10px; align-items: flex-start; min-height: 44px; }
 .card-fields input[type=checkbox] { width: 22px; height: 22px; margin-top: 4px; flex: none; }
+
+/* v1.5.0: ゴールドカップ・スタンダードのマップ */
+.goldcup { margin: 4px 0 16px; }
+.goldcup-svg { display: block; width: 100%; max-width: 360px; height: auto; margin: 0 auto; }
+.goldcup-svg .gc-label { font-size: 15px; font-weight: 700; fill: #5a361f; }
+.goldcup-svg .gc-tick { font-size: 11px; fill: #8a6a52; }
+.goldcup-note { text-align: center; margin-top: 4px; }
+.goldcup .muted.small { text-align: center; }
