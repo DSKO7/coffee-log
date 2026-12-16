@@ -178,7 +178,8 @@ function recipeSummary(r) {
   if (r.doseG != null) parts.push(`${r.doseG}g`);
   if (r.waterMl != null) parts.push(`${r.waterMl}ml`);
   if (r.waterTempC != null) parts.push(`${r.waterTempC}℃`);
-  if (r.grindSize || r.grinder) parts.push(`挽き目 ${[r.grindSize, r.grinder ? `（${r.grinder}）` : ''].join('')}`.trim());
+  if (r.grindSize) parts.push(`挽き目 ${r.grindSize}${r.grinder ? `（${r.grinder}）` : ''}`);
+  else if (r.grinder) parts.push(`グラインダー ${r.grinder}`);
   const rt = ratio(r);
   if (rt) parts.push(rt);
   return parts.join(' / ');
@@ -1046,7 +1047,7 @@ function goldCupSVG(ext, tds) {
   if (has) {
     const px = x(ext), py = y(tds);
     const cx = Math.min(L + W - 6, Math.max(L + 6, px)), cy = Math.min(T + H - 6, Math.max(T + 6, py));
-    const out = cx !== px || cy !== py; // 図の外の値は端に寄せて白抜きで示す
+    const out = ext < GC_EXT[0] || ext > GC_EXT[1] || tds < GC_TDS[0] || tds > GC_TDS[1]; // 図の外の値は端に寄せて白抜きで示す
     dot = `<circle data-testid="goldcup-dot" data-out="${out ? 1 : 0}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="7" fill="${out ? '#fff' : 'var(--brown)'}" stroke="var(--brown)" stroke-width="2.5"/>`;
   }
   const gx = [x(GOLD_CUP.extMin), x(GOLD_CUP.extMax)], gy = [y(GOLD_CUP.tdsMax), y(GOLD_CUP.tdsMin)];
@@ -1654,7 +1655,7 @@ async function buildExport() {
     schemaVersion: SCHEMA_VERSION,
     appVersion: APP_VERSION,
     exportedAt: nowISO(),
-    description: 'コーヒー抽出記録。brews の各記録には、その時に使った豆(bean)とレシピ内容(recipe, 注湯ステップ含む)が含まれます。recipeModified=true は登録済みレシピから一部変更して抽出したことを示します。bean.colorHex はパッケージの色ラベル(#RRGGBB)、altitudeM は標高(m, 範囲の場合あり)、origin は生産地、producer は生産者、farm は農園、varieties は品種(複数可)です。extractionYieldPct は抽出収率EXT(%)、tdsPct は TDS(%) です。devices は器具の写真(サムネイル用の画像データ)で、分析には使いません。',
+    description: 'コーヒー抽出記録。brews の各記録には、その時に使った豆(bean)とレシピ内容(recipe, 注湯ステップ含む)が含まれます。recipeModified=true は登録済みレシピから一部変更して抽出したことを示します。bean.colorHex はパッケージの色ラベル(#RRGGBB)、altitudeM は標高(m, 範囲の場合あり)、origin は生産地、producer は生産者、farm は農園、varieties は品種(複数可)です。extractionYieldPct は抽出収率EXT(%)、tdsPct は TDS(%) です。recipe.grinder はグラインダー（機種名）、grindSize はその挽き目です。devices は器具の写真(サムネイル用の画像データ)で、分析には使いません。',
     counts: { beans: beans.length, recipes: recipes.length, brews: brews.length, devices: devices.length },
     beans: beans.map(b => ({ id: b.id, name: b.name, ...beanContent(b), createdAt: b.createdAt, updatedAt: b.updatedAt })),
     recipes: recipes.map(r => ({ id: r.id, name: r.name, ...recipeContent(r), basedOnRecipeId: r.basedOnRecipeId || null, createdAt: r.createdAt, updatedAt: r.updatedAt })),
