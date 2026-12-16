@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
 /** EXT/TDS 欄の値（末尾の % は無視。「%」だけは誤り） */
 function pctField(v) { v = String(v ?? '').trim(); return /^[%％]$/.test(v) ? NaN : numOrNull(v.replace(/[%％]$/, '').trim()); }
 /** 試作版（…/trial/ に置いたもの）は本番とデータを分ける */
@@ -1039,7 +1039,7 @@ function goldCupVerdict(ext, tds) {
   return v.length ? v.join('・') : 'ゴールドカップの範囲内';
 }
 function goldCupSVG(ext, tds) {
-  const L = 44, T = 26, W = 222, H = 180; // 格子の位置と大きさ
+  const L = 48, T = 26, W = 210, H = 210; // 格子の位置と大きさ（正方形）
   const x = e => L + (e - GC_EXT[0]) / (GC_EXT[1] - GC_EXT[0]) * W;
   const y = t => T + (GC_TDS[1] - t) / (GC_TDS[1] - GC_TDS[0]) * H;
   const has = ext != null && tds != null && !isNaN(ext) && !isNaN(tds);
@@ -1051,7 +1051,7 @@ function goldCupSVG(ext, tds) {
     dot = `<circle data-testid="goldcup-dot" data-out="${out ? 1 : 0}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="7" fill="${out ? '#fff' : 'var(--brown)'}" stroke="var(--brown)" stroke-width="2.5"/>`;
   }
   const gx = [x(GOLD_CUP.extMin), x(GOLD_CUP.extMax)], gy = [y(GOLD_CUP.tdsMax), y(GOLD_CUP.tdsMin)];
-  return `<svg class="goldcup-svg" viewBox="0 0 310 250" role="img" aria-label="ゴールドカップ・スタンダードのマップ">
+  return `<svg class="goldcup-svg" viewBox="0 0 310 280" role="img" aria-label="ゴールドカップ・スタンダードのマップ">
     <rect x="${gx[0]}" y="${gy[0]}" width="${gx[1] - gx[0]}" height="${gy[1] - gy[0]}" fill="#f3dfb5"/>
     <rect x="${L}" y="${T}" width="${W}" height="${H}" fill="none" stroke="#5a361f" stroke-width="2"/>
     ${gx.map(v => `<line x1="${v}" y1="${T}" x2="${v}" y2="${T + H}" stroke="#5a361f" stroke-width="1.5"/>`).join('')}
