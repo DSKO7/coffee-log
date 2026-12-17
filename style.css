@@ -245,3 +245,6 @@ input[type="color"] { font-size: 16px; }
 .goldcup-svg .gc-tick { font-size: 11px; fill: #8a6a52; }
 .goldcup-note { text-align: center; margin-top: 4px; }
 .goldcup .muted.small { text-align: center; }
+
+/* v1.6.0: 総コーヒー量（自動計算・入力不可） */
+input.readonly { background: #efe7de; color: var(--text, #3b2414); font-weight: 700; border-style: dashed; }

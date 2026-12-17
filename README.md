@@ -47,10 +47,10 @@ Chrome で http://localhost:8000 を開く（`index.html` を直接ダブルク�
 - 記録画面でレシピの数値などを変えると「変更あり」として記録されます。
   「別レシピとして保存する」にチェックすると、新しいレシピとしても登録されます（元のレシピは残る）。
 
-## 書き出しJSONの形式（schemaVersion 5）
+## 書き出しJSONの形式（schemaVersion 6）
 ```
 {
-  "format": "coffee-brew-log", "schemaVersion": 5, "appVersion": "1.5.0",
+  "format": "coffee-brew-log", "schemaVersion": 6, "appVersion": "1.6.0",
   "exportedAt": "2026-12-13T08:30:00+09:00",
   "counts": { "beans": n, "recipes": n, "brews": n },
   "beans":   [{ id, name, origin, producer, farm, processor, altitudeM, process, varieties[], roastLevel, roastDate, shop, colorHex, createdAt, updatedAt }],
@@ -58,7 +58,7 @@ Chrome で http://localhost:8000 を開く（`index.html` を直接ダブルク�
   "brews":   [{ id, brewedAt, beanId, beanName,
                 bean{origin,producer,farm,processor,altitudeM,process,varieties,roastLevel,roastDate,shop,colorHex}, daysSinceRoast,
                 recipeId, recipeName, recipeModified, recipe{device,doseG,waterMl,waterTempC,grinder,grindSize,steps[]},
-                brewTimeSec, brewTime, yieldAmount, yieldUnit, extractionYieldPct, tdsPct, tasteComment, createdAt, updatedAt }]
+                brewTimeSec, brewTime, yieldAmount, yieldUnit, bypassAmount, totalAmount, extractionYieldPct, tdsPct, tasteComment, createdAt, updatedAt }]
 }
 ```
 - `device`: 既定の3器具は `"V60"` / `"V60 Neo Switch"` / `"AeroPress"`（「エアロプレス」等と入力しても既定値にそろえる）。それ以外は入力した名前。
@@ -67,7 +67,8 @@ Chrome で http://localhost:8000 を開く（`index.html` を直接ダブルク�
 - `extractionYieldPct` 抽出収率 EXT(%)、`tdsPct` TDS(%)（v1.3.0〜。未入力は null）。
 - `devices`（schemaVersion 3〜）: 器具の写真 `[{ device, photo(data URL), updatedAt }]`。分析には使わない。
 - `grinder` グラインダーの種類（v1.5.0〜、未入力は ""）。
-- 互換性: schemaVersion 1〜4 のファイルも読み込める（新項目は空で補う。単一の variety は varieties 配列へ。devices が無いファイルでは端末内の写真を残す）。端末内の豆の品種は起動時に配列へ移す（v1.3.0）。
+- `bypassAmount` 抽出後の加水（バイパス、v1.6.0〜、未入力は null）、`totalAmount` 総コーヒー量 = yieldAmount + bypassAmount（書き出しのみ。単位は yieldUnit）。
+- 互換性: schemaVersion 1〜5 のファイルも読み込める（新項目は空で補う。単一の variety は varieties 配列へ。devices が無いファイルでは端末内の写真を残す）。端末内の豆の品種は起動時に配列へ移す（v1.3.0）。
 
 ## 更新を配布するとき
 `sw.js` の `CACHE` の版数（例 `coffee-log-v1.2.3`）と `app.js` の `APP_VERSION` を上げてください。

@@ -5,13 +5,13 @@
  */
 'use strict';
 
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.6.0';
 /** EXT/TDS 欄の値（末尾の % は無視。「%」だけは誤り） */
 function pctField(v) { v = String(v ?? '').trim(); return /^[%％]$/.test(v) ? NaN : numOrNull(v.replace(/[%％]$/, '').trim()); }
 /** 試作版（…/trial/ に置いたもの）は本番とデータを分ける */
 const IS_TRIAL = /\/trial\//.test(location.pathname);
 const EXPORT_FORMAT = 'coffee-brew-log';
-const SCHEMA_VERSION = 5; // v1.5.0: レシピに grinder（グラインダー）。 v1.3.0: 豆に producer / farm、品種は varieties[]（複数）、記録に extractionYieldPct / tdsPct。 v1.2.0: 器具の写真 devices[] を追加。 v1.1.0: 豆に processor / altitudeM / process / variety / colorHex を追加。器具は自由入力
+const SCHEMA_VERSION = 6; // v1.6.0: 記録に bypassAmount（加水）。書き出しに totalAmount（総コーヒー量）。 v1.5.0: レシピに grinder（グラインダー）。 v1.3.0: 豆に producer / farm、品種は varieties[]（複数）、記録に extractionYieldPct / tdsPct。 v1.2.0: 器具の写真 devices[] を追加。 v1.1.0: 豆に processor / altitudeM / process / variety / colorHex を追加。器具は自由入力
 const DEVICES = ['V60', 'V60 Neo Switch', 'AeroPress'];
 const DEVICE_LABEL = { 'V60': 'V60', 'V60 Neo Switch': 'V60 Neo スイッチ', 'AeroPress': 'エアロプレス' };
 const ROAST_LEVELS = ['浅煎り', '中浅煎り', '中煎り', '中深煎り', '深煎り'];
@@ -230,6 +230,12 @@ function beanVarieties(b) {
   if (!b) return [];
   if (Array.isArray(b.varieties)) return b.varieties.map(v => String(v ?? '').trim()).filter(Boolean);
   return b.variety ? [String(b.variety).trim()].filter(Boolean) : [];
+}
+/** 総コーヒー量 = 抽出量 + 加水（加水が無ければ抽出量。抽出量が無ければ不明） */
+function totalAmount(yieldAmount, bypassAmount) {
+  if (yieldAmount == null || isNaN(yieldAmount)) return null;
+  const t = yieldAmount + (bypassAmount != null && !isNaN(bypassAmount) ? bypassAmount : 0);
+  return Math.round(t * 100) / 100;
 }
 function pctText(v) { return v != null && !isNaN(v) ? `${v}%` : ''; }
 function colorChip(hex, testid = 'bean-color-chip') {
@@ -456,7 +462,7 @@ async function viewBrewList() {
       return swipeItem('brews', b.id, `#/brews/${esc(b.id)}`, `<div class="item">
         <div class="row1"><span>${esc(fmtDateTime(b.brewedAt))}</span>${dev ? `<span class="badge">${esc(dev)}</span>` : ''}</div>
         <div class="main">${bean ? colorChip(bean.colorHex) : ''}${esc(beanName)}</div>
-        <div class="sub">${esc(b.recipeName || '')}${b.recipeModified ? '（変更あり）' : ''}${b.brewTimeSec != null ? ` ・ ${esc(fmtDuration(b.brewTimeSec))}` : ''}${b.yieldAmount != null ? ` ・ ${esc(b.yieldAmount)}${esc(b.yieldUnit || 'ml')}` : ''}${b.extractionYieldPct != null ? ` ・ EXT ${esc(pctText(b.extractionYieldPct))}` : ''}${b.tdsPct != null ? ` ・ TDS ${esc(pctText(b.tdsPct))}` : ''}</div>
+        <div class="sub">${esc(b.recipeName || '')}${b.recipeModified ? '（変更あり）' : ''}${b.brewTimeSec != null ? ` ・ ${esc(fmtDuration(b.brewTimeSec))}` : ''}${b.yieldAmount != null ? ` ・ ${esc(b.yieldAmount)}${esc(b.yieldUnit || 'ml')}${b.bypassAmount != null ? `＋加水${esc(b.bypassAmount)}${esc(b.yieldUnit || 'ml')}` : ''}` : ''}${b.extractionYieldPct != null ? ` ・ EXT ${esc(pctText(b.extractionYieldPct))}` : ''}${b.tdsPct != null ? ` ・ TDS ${esc(pctText(b.tdsPct))}` : ''}</div>
         ${b.tasteComment ? `<div class="comment">${esc(b.tasteComment)}</div>` : ''}
       </div>`);
     };
@@ -506,6 +512,8 @@ async function viewBrewDetail(id) {
         <dt>豆</dt><dd>${bean ? colorChip(bean.colorHex) : ''}${esc(bean ? bean.name : (b.beanName || '(削除された豆)'))}${bean ? `<div class="small muted">${esc([bean.origin, bean.process, bean.roastLevel, bean.roastDate ? '焙煎 ' + fmtDate(bean.roastDate) : '', days != null && days >= 0 ? `焙煎から${days}日` : ''].filter(Boolean).join(' / '))}</div>` : ''}</dd>
         <dt>抽出時間</dt><dd>${b.brewTimeSec != null ? esc(fmtDuration(b.brewTimeSec)) : '<span class="muted">—</span>'}</dd>
         <dt>抽出量</dt><dd>${b.yieldAmount != null ? esc(b.yieldAmount + ' ' + (b.yieldUnit || 'ml')) : '<span class="muted">—</span>'}</dd>
+        <dt>加水</dt><dd data-testid="brew-detail-bypass">${b.bypassAmount != null ? esc(b.bypassAmount + ' ' + (b.yieldUnit || 'ml')) : '<span class="muted">—</span>'}</dd>
+        <dt>総コーヒー量</dt><dd data-testid="brew-detail-total">${totalAmount(b.yieldAmount, b.bypassAmount) != null ? esc(totalAmount(b.yieldAmount, b.bypassAmount) + ' ' + (b.yieldUnit || 'ml')) : '<span class="muted">—</span>'}</dd>
         <dt>EXT</dt><dd data-testid="brew-detail-ext">${b.extractionYieldPct != null ? esc(pctText(b.extractionYieldPct)) : '<span class="muted">—</span>'}</dd>
         <dt>TDS</dt><dd data-testid="brew-detail-tds">${b.tdsPct != null ? esc(pctText(b.tdsPct)) : '<span class="muted">—</span>'}</dd>
       </dl>
@@ -641,6 +649,7 @@ async function viewBrewForm(id, fromId, useDraft = false) {
       recipeName: base ? base.recipeName : '',
       brewTimeSec: fromId && base ? base.brewTimeSec : null,
       yieldAmount: fromId && base ? base.yieldAmount : null,
+      bypassAmount: fromId && base ? (base.bypassAmount ?? null) : null,
       yieldUnit: (base && base.yieldUnit) || 'ml',
       extractionYieldPct: null,
       tdsPct: null,
@@ -703,6 +712,13 @@ async function viewBrewForm(id, fromId, useDraft = false) {
         <select name="yieldUnit" data-testid="brew-yield-unit" class="narrow" aria-label="抽出量の単位"><option value="ml" ${brew.yieldUnit !== 'g' ? 'selected' : ''}>ml</option><option value="g" ${brew.yieldUnit === 'g' ? 'selected' : ''}>g</option></select></div></div>
     </div>
     <div class="inline">
+      <div class="field"><label for="bypassAmount">加水 (<span class="unit-label">${brew.yieldUnit === 'g' ? 'g' : 'ml'}</span>)</label>
+        <input id="bypassAmount" data-testid="brew-bypass" name="bypassAmount" type="number" inputmode="decimal" min="0" step="1" placeholder="バイパスの量" value="${esc(brew.bypassAmount ?? '')}"></div>
+      <div class="field"><label for="totalAmountView">総コーヒー量 (<span class="unit-label">${brew.yieldUnit === 'g' ? 'g' : 'ml'}</span>)</label>
+        <input id="totalAmountView" data-testid="brew-total" type="text" readonly tabindex="-1" class="readonly" value="${esc(totalAmount(brew.yieldAmount, brew.bypassAmount) ?? '')}" placeholder="自動計算">
+        <div class="hint">抽出量＋加水</div></div>
+    </div>
+    <div class="inline">
       <div class="field"><label for="extractionYieldPct">EXT (%)</label>
         <input id="extractionYieldPct" data-testid="brew-ext" name="extractionYieldPct" type="text" inputmode="decimal" placeholder="例 20.5" value="${esc(brew.extractionYieldPct ?? '')}">
         <div class="hint">Extraction（収率）</div></div>
@@ -721,6 +737,16 @@ async function viewBrewForm(id, fromId, useDraft = false) {
   trackDirty(form);
   bindCombos(form);
   const box = $('#recipeBox'), modBox = $('#modifiedBox'), saveAsNew = $('#saveAsNew'), nameField = $('#newNameField');
+  // 総コーヒー量（抽出量＋加水）を自動計算
+  const refreshTotal = () => {
+    const ya = numOrNull(form.elements.yieldAmount.value), bp = numOrNull(form.elements.bypassAmount.value);
+    const t = totalAmount(ya, bp != null && bp > 0 ? bp : null);
+    $('#totalAmountView').value = t != null && !isNaN(t) ? t : '';
+    const u = form.elements.yieldUnit.value === 'g' ? 'g' : 'ml';
+    for (const e of form.querySelectorAll('.unit-label')) e.textContent = u;
+  };
+  for (const n of ['yieldAmount', 'bypassAmount']) form.elements[n].addEventListener('input', refreshTotal);
+  form.elements.yieldUnit.addEventListener('change', refreshTotal);
   // ゴールドカップのマップを入力に合わせて動かす
   const refreshGoldCup = () => {
     const e = pctField(form.elements.extractionYieldPct.value), t = pctField(form.elements.tdsPct.value);
@@ -799,8 +825,9 @@ async function viewBrewForm(id, fromId, useDraft = false) {
     if (form.elements.recipeId.value === f.recipeId) {
       for (const k of ['device', 'doseG', 'waterMl', 'waterTempC', 'grinder', 'grindSize', 'steps']) setVal(k, f[k]);
     } else fillRecipe(baseRecipe());
-    for (const k of ['brewedAt', 'beanId', 'brewTime', 'yieldAmount', 'yieldUnit', 'extractionYieldPct', 'tdsPct', 'tasteComment', 'saveAsNew', 'newRecipeName']) setVal(k, f[k]);
+    for (const k of ['brewedAt', 'beanId', 'brewTime', 'yieldAmount', 'yieldUnit', 'bypassAmount', 'extractionYieldPct', 'tdsPct', 'tasteComment', 'saveAsNew', 'newRecipeName']) setVal(k, f[k]);
     refreshGoldCup();
+    refreshTotal();
     if (preRecipeId && recipeById.has(preRecipeId)) { form.elements.recipeId.value = preRecipeId; fillRecipe(recipeById.get(preRecipeId)); }
     if (preBeanId && beans.some(b => b.id === preBeanId)) form.elements.beanId.value = preBeanId;
     dirty = true;
@@ -823,6 +850,8 @@ async function viewBrewForm(id, fromId, useDraft = false) {
     if (bt !== null && (isNaN(bt) || bt <= 0 || bt > 24 * 3600)) errors.push(['brewTime', '抽出時間は「330」や「3:30」のように入力してください']);
     const ya = numOrNull(form.elements.yieldAmount.value);
     if (ya !== null && (isNaN(ya) || ya <= 0 || ya > 5000)) errors.push(['yieldAmount', '抽出量は0より大きく5000以下の数値で入力してください（未入力も可）']);
+    const bp = numOrNull(form.elements.bypassAmount.value);
+    if (bp !== null && (isNaN(bp) || bp <= 0 || bp > 5000)) errors.push(['bypassAmount', '加水は0より大きく5000以下の数値で入力してください（未入力も可）']);
       const ext = pctField(form.elements.extractionYieldPct.value);
     if (ext !== null && (isNaN(ext) || ext <= 0 || ext > 100)) errors.push(['extractionYieldPct', 'EXTは0より大きく100以下の数値（%）で入力してください（未入力も可）']);
     const tds = pctField(form.elements.tdsPct.value);
@@ -856,6 +885,7 @@ async function viewBrewForm(id, fromId, useDraft = false) {
       brewTimeSec: bt,
       yieldAmount: ya,
       yieldUnit: form.elements.yieldUnit.value === 'g' ? 'g' : 'ml',
+      bypassAmount: bp,
       extractionYieldPct: ext,
       tdsPct: tds,
       tasteComment: form.elements.tasteComment.value.trim(),
@@ -1655,7 +1685,7 @@ async function buildExport() {
     schemaVersion: SCHEMA_VERSION,
     appVersion: APP_VERSION,
     exportedAt: nowISO(),
-    description: 'コーヒー抽出記録。brews の各記録には、その時に使った豆(bean)とレシピ内容(recipe, 注湯ステップ含む)が含まれます。recipeModified=true は登録済みレシピから一部変更して抽出したことを示します。bean.colorHex はパッケージの色ラベル(#RRGGBB)、altitudeM は標高(m, 範囲の場合あり)、origin は生産地、producer は生産者、farm は農園、varieties は品種(複数可)です。extractionYieldPct は抽出収率EXT(%)、tdsPct は TDS(%) です。recipe.grinder はグラインダー（機種名）、grindSize はその挽き目です。devices は器具の写真(サムネイル用の画像データ)で、分析には使いません。',
+    description: 'コーヒー抽出記録。brews の各記録には、その時に使った豆(bean)とレシピ内容(recipe, 注湯ステップ含む)が含まれます。recipeModified=true は登録済みレシピから一部変更して抽出したことを示します。bean.colorHex はパッケージの色ラベル(#RRGGBB)、altitudeM は標高(m, 範囲の場合あり)、origin は生産地、producer は生産者、farm は農園、varieties は品種(複数可)です。extractionYieldPct は抽出収率EXT(%)、tdsPct は TDS(%) です。recipe.grinder はグラインダー（機種名）、grindSize はその挽き目です。bypassAmount は抽出後の加水（バイパス）の量、totalAmount は総コーヒー量（yieldAmount + bypassAmount、単位は yieldUnit）です。devices は器具の写真(サムネイル用の画像データ)で、分析には使いません。',
     counts: { beans: beans.length, recipes: recipes.length, brews: brews.length, devices: devices.length },
     beans: beans.map(b => ({ id: b.id, name: b.name, ...beanContent(b), createdAt: b.createdAt, updatedAt: b.updatedAt })),
     recipes: recipes.map(r => ({ id: r.id, name: r.name, ...recipeContent(r), basedOnRecipeId: r.basedOnRecipeId || null, createdAt: r.createdAt, updatedAt: r.updatedAt })),
@@ -1679,6 +1709,8 @@ async function buildExport() {
         brewTime: b.brewTimeSec != null ? fmtDuration(b.brewTimeSec) : '',
         yieldAmount: b.yieldAmount ?? null,
         yieldUnit: b.yieldUnit || 'ml',
+        bypassAmount: b.bypassAmount ?? null,
+        totalAmount: totalAmount(b.yieldAmount, b.bypassAmount),
         extractionYieldPct: b.extractionYieldPct ?? null,
         tdsPct: b.tdsPct ?? null,
         tasteComment: b.tasteComment || '',
@@ -1788,7 +1820,7 @@ function normalizeImport(data) {
     if (!b || !b.brewedAt || isNaN(new Date(b.brewedAt))) throw new Error(`brews の${i + 1}件目の日時が正しくありません`);
     return {
       id: str(b.id), brewedAt: str(b.brewedAt), beanId: str(b.beanId), beanName: str(b.beanName), recipeId: str(b.recipeId), recipeName: str(b.recipeName),
-      recipe: rc(b.recipe), recipeModified: !!b.recipeModified, brewTimeSec: num(b.brewTimeSec), yieldAmount: num(b.yieldAmount), yieldUnit: b.yieldUnit === 'g' ? 'g' : 'ml',
+      recipe: rc(b.recipe), recipeModified: !!b.recipeModified, brewTimeSec: num(b.brewTimeSec), yieldAmount: num(b.yieldAmount), yieldUnit: b.yieldUnit === 'g' ? 'g' : 'ml', bypassAmount: (v => v != null && v > 0 ? v : null)(num(b.bypassAmount)),
       extractionYieldPct: pctIn(b.extractionYieldPct, 100), tdsPct: pctIn(b.tdsPct, 30),
       tasteComment: str(b.tasteComment), createdAt: str(b.createdAt) || nowISO(), updatedAt: str(b.updatedAt) || nowISO(),
     };

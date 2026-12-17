@@ -4,7 +4,7 @@
  * 更新を配布するときは CACHE の版数を上げる。 */
 // 試作版（/trial/）は本番と別のキャッシュ名にして、互いに消し合わないようにする
 const PREFIX = /\/trial\//.test(self.location.pathname) ? 'coffee-log-trial-' : 'coffee-log-v';
-const CACHE = PREFIX + '1.5.1';
+const CACHE = PREFIX + '1.6.0';
 const ASSETS = [
   './',
   './index.html',
