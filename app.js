@@ -462,7 +462,7 @@ async function viewBrewList() {
       return swipeItem('brews', b.id, `#/brews/${esc(b.id)}`, `<div class="item">
         <div class="row1"><span>${esc(fmtDateTime(b.brewedAt))}</span>${dev ? `<span class="badge">${esc(dev)}</span>` : ''}</div>
         <div class="main">${bean ? colorChip(bean.colorHex) : ''}${esc(beanName)}</div>
-        <div class="sub">${esc(b.recipeName || '')}${b.recipeModified ? '（変更あり）' : ''}${b.brewTimeSec != null ? ` ・ ${esc(fmtDuration(b.brewTimeSec))}` : ''}${b.yieldAmount != null ? ` ・ ${esc(b.yieldAmount)}${esc(b.yieldUnit || 'ml')}${b.bypassAmount != null ? `＋加水${esc(b.bypassAmount)}${esc(b.yieldUnit || 'ml')}` : ''}` : ''}${b.extractionYieldPct != null ? ` ・ EXT ${esc(pctText(b.extractionYieldPct))}` : ''}${b.tdsPct != null ? ` ・ TDS ${esc(pctText(b.tdsPct))}` : ''}</div>
+        <div class="sub">${esc(b.recipeName || '')}${b.recipeModified ? '（変更あり）' : ''}${b.brewTimeSec != null ? ` ・ ${esc(fmtDuration(b.brewTimeSec))}` : ''}${b.yieldAmount != null ? ` ・ ${esc(b.yieldAmount)}${esc(b.yieldUnit || 'ml')}${b.bypassAmount != null ? `＋加水${esc(b.bypassAmount)}${esc(b.yieldUnit || 'ml')}` : ''}` : b.bypassAmount != null ? ` ・ 加水${esc(b.bypassAmount)}${esc(b.yieldUnit || 'ml')}` : ''}${b.extractionYieldPct != null ? ` ・ EXT ${esc(pctText(b.extractionYieldPct))}` : ''}${b.tdsPct != null ? ` ・ TDS ${esc(pctText(b.tdsPct))}` : ''}</div>
         ${b.tasteComment ? `<div class="comment">${esc(b.tasteComment)}</div>` : ''}
       </div>`);
     };
@@ -1820,7 +1820,7 @@ function normalizeImport(data) {
     if (!b || !b.brewedAt || isNaN(new Date(b.brewedAt))) throw new Error(`brews の${i + 1}件目の日時が正しくありません`);
     return {
       id: str(b.id), brewedAt: str(b.brewedAt), beanId: str(b.beanId), beanName: str(b.beanName), recipeId: str(b.recipeId), recipeName: str(b.recipeName),
-      recipe: rc(b.recipe), recipeModified: !!b.recipeModified, brewTimeSec: num(b.brewTimeSec), yieldAmount: num(b.yieldAmount), yieldUnit: b.yieldUnit === 'g' ? 'g' : 'ml', bypassAmount: (v => v != null && v > 0 ? v : null)(num(b.bypassAmount)),
+      recipe: rc(b.recipe), recipeModified: !!b.recipeModified, brewTimeSec: num(b.brewTimeSec), yieldAmount: num(b.yieldAmount), yieldUnit: b.yieldUnit === 'g' ? 'g' : 'ml', bypassAmount: (v => v != null && v > 0 && v <= 5000 ? v : null)(num(b.bypassAmount)),
       extractionYieldPct: pctIn(b.extractionYieldPct, 100), tdsPct: pctIn(b.tdsPct, 30),
       tasteComment: str(b.tasteComment), createdAt: str(b.createdAt) || nowISO(), updatedAt: str(b.updatedAt) || nowISO(),
     };
